@@ -159,7 +159,7 @@ group) has a record: the first call or Connections sign-in of a person creates `
 per-server list to keep; removing someone from the group removes their access. A folder whose connection record is
 missing (a lost or replaced volume) refuses rather than starting over.
 
-**Connect your own account, or use one shared with you.** My connections is `<HKTVMALL_PUBLIC_URL>/connections/`, which
+**Connect your own account, or use one shared with you.** My connections is `<HKTVMALL_PUBLIC_URL>/`, which
 `hktv_connect` returns. They authenticate through the configured OIDC provider and log in on HKTVmall's own page in a
 browser window the server shows them; nothing about the login is automated. The first HKTVmall account a person
 connects stays theirs: a reconnect must be the same account, and an HKTVmall account another person connected is
@@ -230,7 +230,7 @@ Refresh cached MCP tool definitions so basket updates can supply `account_contex
 The optional deep health check (`hktv_status(check=true)`) includes an order-history probe, so shared connections
 need history permission for it; ordinary status reads remain available with shopping access.
 
-Forward only GET `/connections/`, `/connections/status`, `/connections/login`, `/connections/callback`, POST
+Forward only GET `/`, `/connections`, `/connections/`, `/connections/status`, `/connections/login`, `/connections/callback`, POST
 `/connections/start`, `/connections/disconnect`, `/connections/share`, `/connections/unshare`,
 `/connections/leave`, `/connections/select`, `/connections/logout`, and the `/connect/<id>` viewer shapes. Strip Authorization and
 forwarded identity headers on browser routes; preserve Cookie and Origin. Keep `/mcp` behind gateway admission.

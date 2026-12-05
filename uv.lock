@@ -23,11 +23,11 @@ constraints = [
 
 [[package]]
 name = "account-connections"
-version = "0.1.1"
+version = "1.7.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/47/1c/8488bb9d25f51bcb593b770b663f73c8328fa6824cbf1420036a771509d2/account_connections-0.1.1.tar.gz", hash = "sha256:f235e2f58ed63fbe046e523dff44b4692a337e6ede5467af7ad63ba88473ecee", size = 33695, upload-time = "2026-10-31T04:29:09.92Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/39/5931bdebeae23556e781dfc3c7c144dca1811ae8bd4dd625a7d6133868e8/account_connections-1.7.2.tar.gz", hash = "sha256:d2223387a1d5e6deddb3ef39104e6428d895c73e0fdb7b5e162bd0fbcd461bf3", size = 155770, upload-time = "2026-11-29T11:34:58.713Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/b5/0a4031e41ed2876d0140f0c1cb537da06e9659b6834e69ff1598d66700cf/account_connections-0.1.1-py3-none-any.whl", hash = "sha256:6bb3d7043d4dd02610cd7ed73cbd91764ea9f5d88714d2df65a309786b8962a6", size = 6117, upload-time = "2026-10-31T04:29:08.239Z" },
+    { url = "https://files.pythonhosted.org/packages/72/50/a934355d2c6e4dade357969e500003be8c552069d3117f0375e1411fb533/account_connections-1.7.2-py3-none-any.whl", hash = "sha256:18600ef74a1bf6f2439572a82d21e3fbf8c2e61330c55da03e926162d977edcf", size = 50445, upload-time = "2026-11-29T11:34:59.715Z" },
 ]
 
 [[package]]
@@ -521,7 +521,7 @@ wheels = [
 
 [[package]]
 name = "hktvmall-mcp"
-version = "0.16.11"
+version = "0.18.1"
 source = { editable = "." }
 dependencies = [
     { name = "account-connections" },
@@ -553,7 +553,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "account-connections", specifier = "==0.1.1" },
+    { name = "account-connections", specifier = ">=1.7.2,<2" },
     { name = "authlib", specifier = ">=1.9.1" },
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "dnspython", specifier = ">=2.9.0" },
@@ -566,7 +566,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.14.2" },
     { name = "pyjwt", specifier = ">=2.13.0" },
     { name = "python-multipart", specifier = ">=0.0.31" },
-    { name = "signin-window", extras = ["automation", "oidc"], specifier = ">=0.10.0,<0.11" },
+    { name = "signin-window", extras = ["automation", "oidc"], specifier = ">=0.17.1,<0.18" },
     { name = "starlette", specifier = ">=1.3.1,<2" },
 ]
 provides-extras = ["login"]
@@ -1418,16 +1418,16 @@ wheels = [
 
 [[package]]
 name = "signin-window"
-version = "0.10.0"
+version = "0.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "starlette" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9b/d1/47d42c9f1e00cedd11b8c7e52edb5bb9518b4a6b6a48cf90f29bc4890734/signin_window-0.10.0.tar.gz", hash = "sha256:5400bc0d35573eee47b6116500d1f66333b69f68f774fdf4e71fce2e9b86db69", size = 356645, upload-time = "2026-11-24T05:16:50.28Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/ea/b459ea79618de5c18aef07aab7396a0829af8beba5fccc873c7e3f775f72/signin_window-0.17.1.tar.gz", hash = "sha256:96ee2aa7e1f58917c3477ac06d4e3eae29c380b3914bd9fcdda732c592743c79", size = 402840, upload-time = "2026-11-29T11:18:03.184Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/77/6f8e4f9ea9d62dfa27d9fb5bde78bf4d14e98e1fe68164e0afbc80b0f651/signin_window-0.10.0-py3-none-any.whl", hash = "sha256:4696b920cbfa421c3b889ead6fed74c448e73858c8726f5ea5e8e4b448ba0f32", size = 168674, upload-time = "2026-11-24T05:16:49.216Z" },
+    { url = "https://files.pythonhosted.org/packages/36/44/59328e644b785a7203f66b05a61dc69a8fa1c61ae36fc252d50ae6ba39c5/signin_window-0.17.1-py3-none-any.whl", hash = "sha256:6aff0bbc8f016caf6028faaf45292edef3336db4bf31e6c4f67db311cae176c0", size = 188876, upload-time = "2026-11-29T11:18:01.995Z" },
 ]
 
 [package.optional-dependencies]
@@ -1437,6 +1437,7 @@ automation = [
 oidc = [
     { name = "authlib" },
     { name = "httpx2" },
+    { name = "joserfc" },
 ]
 
 [[package]]

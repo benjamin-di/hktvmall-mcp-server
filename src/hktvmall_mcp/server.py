@@ -115,7 +115,7 @@ HTTP_OPTIONS: dict[str, Any] = {
 }
 
 # Keep tool diagnostics readable by omitting redundant per-request access logging.
-UVICORN: dict[str, Any] = {"access_log": False, "log_config": None}
+UVICORN: dict[str, Any] = {"access_log": False, "log_config": None, "timeout_keep_alive": 65}
 
 INSTRUCTIONS = """\
 HKTVmall (HK) basket: searches, reads and sets quantities only — never places/pays/changes orders, addresses or
@@ -675,23 +675,43 @@ def create_server(
     async def health(_: Request) -> JSONResponse:  # liveness only; never touches HKTVmall
         return JSONResponse({"status": "healthy"})
 
-    def caller() -> str | None:
-        """The gateway's verified person (people mode only; one value, or none)."""
+    def caller() -> tuple[str | None, tuple[str, str] | None]:
+        """The gateway's verified caller: ``(person, None)`` or ``(None, (issuer, sub))`` in subject mode."""
         if auth is None or not accounts.people:
-            return None
+            return None, None
         try:
-            values = get_http_request().headers.getlist(settings.trusted_account_header)
+            headers = get_http_request().headers
         except RuntimeError:
-            return None
-        return values[0] if len(values) == 1 else None
+            return None, None
+        if accounts.subject_mode:
+            issuers = headers.getlist(settings.trusted_issuer_header)
+            subjects = headers.getlist(settings.trusted_subject_header)
+            if len(issuers) != 1 or len(subjects) != 1:
+                return None, None
+            issuer, sub = issuers[0], subjects[0]
+            if any(
+                not value
+                or len(value) > 2048
+                or any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in value)
+                for value in (issuer, sub)
+            ):
+                return None, None
+            if settings.trusted_issuers and issuer not in settings.trusted_issuers:
+                return None, None
+            return None, (issuer, sub)
+        values = headers.getlist(settings.trusted_account_header)
+        return (values[0] if len(values) == 1 else None), None
 
-    def accounts_owner(person: str) -> str | None:
-        """The owner whose connection ``person`` uses, when it is not their own."""
+    def accounts_owner(person: str | None, identity: tuple[str, str] | None = None) -> str | None:
+        """The owner whose connection the caller uses, when it is not their own."""
         try:
-            account = accounts.account_for(person)
+            actor = accounts.lookup_subject(identity) if accounts.subject_mode else person
+            if actor is None:
+                return None
+            account = accounts.account_for(actor)
         except HktvError:
             return None
-        return account if account != person else None
+        return account if account != actor else None
 
     def as_member(exc: HktvError, person: str | None, service: HktvService) -> HktvError:
         """A member of a shared connection cannot sign in to it: their error names the owner who can."""
@@ -699,35 +719,44 @@ def create_server(
             return HktvError("owner_reconnect", service.account_id, log_detail=exc.code)
         return exc
 
-    async def call(tool: str, fn: Callable[..., T], *args: Any, account_context=None, reads_history=False) -> T:
+    async def call(
+        tool: str,
+        fn: Callable[..., T],
+        *args: Any,
+        account_context=None,
+        reads_history=False,
+        pass_actor=False,
+    ) -> T:
         """Admit once against the selected connection; every operation keeps that captured account."""
         token = get_access_token()
-        person = caller()
+        person, identity = caller()
         try:
-            service, context = await anyio.to_thread.run_sync(
+            service, context, actor = await anyio.to_thread.run_sync(
                 functools.partial(
                     accounts.admit,
                     token.client_id if token else None,
                     open_default=auth is None,
                     person=person,
+                    identity=identity,
                     context=account_context,
                     writing=tool == "hktv_update_cart",
                     history=reads_history,
                 )
             )
         except HktvError as exc:
-            if person is not None and exc.code in SIGN_IN_CODES:
-                owner = await anyio.to_thread.run_sync(accounts_owner, person)
+            if (person is not None or identity is not None) and exc.code in SIGN_IN_CODES:
+                owner = await anyio.to_thread.run_sync(accounts_owner, person, identity)
                 if owner is not None:
                     exc = HktvError("owner_reconnect", owner, log_detail=exc.code)
             log.info("tool error %s (%s)", exc.code, exc.log_detail or "-")
             raise ToolError(_json({"error": exc.payload()}), log_level=logging.WARNING) from None
         try:
-            result = await anyio.to_thread.run_sync(functools.partial(fn, service, *args))
+            fn_args = (service, actor, *args) if pass_actor else (service, *args)
+            result = await anyio.to_thread.run_sync(functools.partial(fn, *fn_args))
         except HktvError as exc:
             log.info("tool error %s (%s)", exc.code, exc.log_detail or "-")
             service.record_outcome(tool, exc.code)
-            exc = as_member(exc, person, service)
+            exc = as_member(exc, actor, service)
             level = logging.INFO if exc.code in AGENT_INPUT_CODES else logging.WARNING
             raise ToolError(_json({"error": exc.payload()}), log_level=level) from None
         except Exception as exc:  # never echo exception text to the model
@@ -737,7 +766,7 @@ def create_server(
         service.record_outcome(tool, None)
         if isinstance(result, Basket) and context is not None:
             result.account_context = context
-            result.connection = {"owner": service.account_id, "shared": service.account_id != person}
+            result.connection = {"owner": service.account_id, "shared": service.account_id != actor}
         return result
 
     @mcp.tool(title="Search HKTVmall", annotations=READ, meta=CORE)
@@ -877,21 +906,20 @@ def create_server(
         (with its tool), else null. connection names whose HKTVmall account calls use (owner, shared);
         connection_health, when present, is the snapshot custodian's sign_in_needed or check_needed. check=true
         adds the cached canary, including an order-history probe; shared connections need history permission."""
-        person = caller()
 
-        def status(service: HktvService, check: bool) -> dict[str, Any]:
+        def status(service: HktvService, actor: str | None, check: bool) -> dict[str, Any]:
             out = service.status(check)
             if service.account_id == DEFAULT and settings.snapshot_path is not None:
                 # Positive signed-out evidence from the snapshot's custodian, bound to this generation.
                 hint = accounts.control(DEFAULT).health(out["generation"])
                 if hint is not None:
                     out["connection_health"] = hint
-            if person is not None:
-                # The administrator-owned person id, never a self-chosen display name, reaches the model.
-                out["connection"] = {"owner": service.account_id, "shared": service.account_id != person}
+            if actor is not None:
+                # The internal person id, never a self-chosen display name, reaches the model.
+                out["connection"] = {"owner": service.account_id, "shared": service.account_id != actor}
             return out
 
-        return await call("hktv_status", status, check, reads_history=check)
+        return await call("hktv_status", status, check, reads_history=check, pass_actor=True)
 
     @mcp.tool(title="Sign-in link", annotations=LINK)
     async def hktv_connect() -> dict[str, Any]:
@@ -900,7 +928,7 @@ def create_server(
         for it starts, replaces and cancels nothing. Use it when a tool says not_signed_in, session_expired or
         connection_disconnected, or when the person asks to connect HKTVmall."""
         if accounts.people and settings.public_url and mcp.connections is not None:
-            return {"url": settings.public_url + "/connections/", "expires_at": None}
+            return {"url": settings.public_url + "/", "expires_at": None}
         if accounts.people:
             return {
                 "url": None,

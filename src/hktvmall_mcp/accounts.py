@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -151,8 +153,214 @@ class Accounts:
 
     @property
     def people(self) -> bool:
-        """People mode: the gateway asserts a verified person and each person has their own record."""
-        return self.settings.trusted_account_header is not None
+        """People mode: the gateway asserts a verified person or immutable (issuer, subject)."""
+        return self.settings.trusted_account_header is not None or self.settings.subject_mode
+
+    @property
+    def subject_mode(self) -> bool:
+        """Hosted immutable (issuer, subject) resolution via account_connections.subjects.Subjects."""
+        return self.settings.subject_mode
+
+    def _subject_store(self, *, auto_init: bool = True):
+        """POSIX canonical People + Subjects index in ``state_dir/people`` (lazy-imported for Windows stdio)."""
+        from account_connections.people import People
+        from account_connections.storage import StateError
+        from account_connections.subjects import Subjects
+
+        try:
+            people = People(self.directory, clock=self._clock)
+            subjects = Subjects(people)
+            if auto_init and not os.path.lexists(subjects.marker) and not os.path.lexists(subjects.path):
+                with people.store.lock():
+                    if not os.path.lexists(subjects.marker) and not os.path.lexists(subjects.path):
+                        has_retained = bool(self._folders() or people.store.people())
+                        if not has_retained:
+                            for subdir in (".inactive", ".migrations", ".snapshots"):
+                                folder = people.store.root / subdir
+                                if os.path.lexists(folder) and any(folder.iterdir()):
+                                    has_retained = True
+                                    break
+                        if not has_retained:
+                            subjects.initialize((), retained_credentials=False)
+            return people, subjects
+        except (StateError, OSError, ValueError) as exc:
+            raise HktvError("not_connected", log_detail=f"subject store: {exc}") from None
+
+    @staticmethod
+    def _as_identity(identity: Any):
+        from account_connections.people import Identity
+
+        if isinstance(identity, Identity):
+            return identity
+        if isinstance(identity, tuple) and len(identity) == 2:
+            issuer, sub = identity
+        elif isinstance(identity, dict) and {"issuer", "sub"} <= set(identity):
+            issuer, sub = identity["issuer"], identity["sub"]
+        else:
+            raise HktvError("not_connected", log_detail="invalid subject identity")
+        try:
+            return Identity(issuer, sub)
+        except ValueError:
+            raise HktvError("not_connected", log_detail="invalid subject identity") from None
+
+    def _has_retained_state(self, person: str) -> bool:
+        """Local provider/control census under the authority lock before enrolling a fresh subject."""
+        return os.path.lexists(self.directory / person)
+
+    def _require_admitted(self, person: str) -> None:
+        """In subject mode, enforce durable canonical admission for ``person``."""
+        if not self.subject_mode:
+            return
+        from account_connections.storage import StateError
+
+        people, _ = self._subject_store(auto_init=False)
+        try:
+            people.require_admitted(person)
+        except StateError as exc:
+            raise HktvError("not_connected", log_detail=f"subject admitted: {exc}") from None
+
+    @staticmethod
+    def _subject_key(ident: Any) -> str:
+        raw = json.dumps([ident.issuer, ident.subject], ensure_ascii=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode()).hexdigest()
+
+    def initialize_subjects(self, bindings) -> None:
+        """Explicit resumable migration of retained native people into canonical People + Subjects."""
+        from account_connections.migrations import hktvmall as migrate_hktvmall
+        from account_connections.people import Policy
+        from account_connections.storage import StateError, read_json
+
+        if not self.subject_mode or self.settings.session_key is None:
+            raise HktvError("not_connected", log_detail="subject mode required")
+        parsed = []
+        seen_identities: set[tuple[str, str]] = set()
+        seen_persons: set[str] = set()
+        for entry in bindings:
+            if len(entry) == 3:
+                issuer, sub, person = entry
+                ident = self._as_identity((issuer, sub))
+            elif len(entry) == 2:
+                raw_ident, person = entry
+                ident = self._as_identity(raw_ident)
+            else:
+                raise HktvError("not_connected", log_detail="invalid subject binding")
+            if not isinstance(person, str) or person == DEFAULT or not PERSON.fullmatch(person):
+                raise HktvError("not_connected", log_detail="invalid binding person")
+            key = (ident.issuer, ident.subject)
+            if key in seen_identities or person in seen_persons:
+                raise HktvError("not_connected", log_detail="duplicate subject binding")
+            seen_identities.add(key)
+            seen_persons.add(person)
+            parsed.append((ident, person))
+        if len(parsed) > MAX_PEOPLE:
+            raise HktvError("not_connected", log_detail="person limit reached")
+
+        people, subjects = self._subject_store(auto_init=False)
+        policy = Policy("hktvmall-1", frozenset({"shopping", "history"}))
+        try:
+            with self._people_lock():
+                retained = set(self._folders())
+                mapped = {person for _, person in parsed}
+                if os.path.lexists(subjects.marker):
+                    # Completed index: verify bindings match without mutating any record.
+                    subjects.initialize(parsed, retained_credentials=bool(retained))
+                    return
+                if retained != mapped:
+                    raise HktvError("not_connected", log_detail="unmapped retained person")
+                # Pre-validate every control and any interrupted index BEFORE mutating any record.
+                for ident, person in parsed:
+                    native = self.control(person).read()
+                    if native["owner"] not in (None, ident.record()):
+                        raise HktvError("not_connected", log_detail="owner identity mismatch")
+                if os.path.lexists(subjects.path):
+                    expected_owners = {
+                        self._subject_key(ident): {
+                            "identity": ident.record(),
+                            "person": person,
+                            "state": "ready",
+                            "namespaces": [],
+                        }
+                        for ident, person in parsed
+                    }
+                    if read_json(subjects.path) != {"version": 1, "owners": expected_owners}:
+                        raise HktvError("not_connected", log_detail="subject index unavailable")
+                self._migrate_people()
+                for ident, person in parsed:
+                    control = self.control(person)
+                    native = control.read()
+                    if native["owner"] is None:
+                        control.bind(ident.record())
+                        native = control.read()
+                    migrate_hktvmall(people, person, native, policy=policy)
+                subjects.initialize(parsed, retained_credentials=bool(retained))
+        except (StateError, OSError, ValueError) as exc:
+            raise HktvError("not_connected", log_detail=f"subject init: {exc}") from None
+
+    def resolve_subject(self, identity: Any, *, readmit: bool = False, label: str | None = None) -> str:
+        """Resolve a verified immutable (issuer, subject) via Subjects and record admission."""
+        from account_connections.storage import StateError
+
+        if not self.subject_mode or self.settings.session_key is None:
+            raise HktvError("not_connected")
+        ident = self._as_identity(identity)
+        if self.settings.trusted_issuers and ident.issuer not in self.settings.trusted_issuers:
+            raise HktvError("not_connected", log_detail="untrusted issuer")
+        people, subjects = self._subject_store()
+        try:
+            person = subjects.resolve(ident, namespaces=("default",), retained_credentials=self._has_retained_state)
+            people.contact(person, namespaces=("default",), identity=ident, label=label, readmit=readmit)
+        except (StateError, ValueError) as exc:
+            raise HktvError("not_connected", log_detail=f"subject resolve: {exc}") from None
+        control = self.person(person, owner=ident.record())
+        if not control.owner_matches(ident.record()):
+            raise HktvError("not_connected", log_detail="owner identity mismatch")
+        return person
+
+    def lookup_subject(self, identity: Any) -> str | None:
+        """Look up an existing admitted subject without allocating a new record."""
+        from account_connections.storage import StateError
+
+        if not self.subject_mode or self.settings.session_key is None:
+            return None
+        try:
+            ident = self._as_identity(identity)
+            if self.settings.trusted_issuers and ident.issuer not in self.settings.trusted_issuers:
+                return None
+            if not os.path.lexists(self.directory):
+                return None
+            people, subjects = self._subject_store(auto_init=False)
+            if not os.path.lexists(subjects.marker) and not os.path.lexists(subjects.path):
+                return None
+            person = subjects.lookup(ident)
+            if person is None:
+                return None
+            people.require_admitted(person)
+            if not self.control(person).owner_matches(ident.record()):
+                return None
+            return person
+        except (StateError, HktvError, ValueError):
+            return None
+
+    def group_refused(self, identity: Any) -> None:
+        """Disable a known subject on a verified lost-group callback without allocating."""
+        from account_connections.storage import StateError
+
+        if not self.subject_mode or self.settings.session_key is None:
+            return
+        try:
+            ident = self._as_identity(identity)
+            if self.settings.trusted_issuers and ident.issuer not in self.settings.trusted_issuers:
+                return
+            if not os.path.lexists(self.directory):
+                return
+            people, subjects = self._subject_store(auto_init=False)
+            if not os.path.lexists(subjects.marker) and not os.path.lexists(subjects.path):
+                return
+            person = subjects.lookup(ident)
+            if person is not None:
+                people.set_inactive(person, ident)
+        except (StateError, HktvError, ValueError):
+            return
 
     def control(self, account: str) -> ConnectionState:
         if account == DEFAULT:
@@ -177,7 +385,7 @@ class Accounts:
             if PERSON.fullmatch(p.name) and p.name != DEFAULT and (p / (CONTROL + ".json")).exists()
         )
 
-    def person(self, person: Any, *, create: bool = True) -> ConnectionState:
+    def person(self, person: Any, *, create: bool = True, owner: dict[str, str] | None = None) -> ConnectionState:
         """The verified person's control, creating their record on first contact. A folder without its control
         (lost or replaced) refuses; it is never recreated around stored state."""
         if not self.people or self.settings.session_key is None or person == DEFAULT:
@@ -207,6 +415,8 @@ class Accounts:
                         shares={},
                         shared_with=[],
                     )
+                    if owner is not None:
+                        data["owner"] = owner
                 staging.rename(folder)  # a record appears whole or not at all
             except BaseException:
                 shutil.rmtree(staging, ignore_errors=True)
@@ -284,9 +494,20 @@ class Accounts:
     def offers(self, person: str) -> tuple[list[dict], bool]:
         """Readable grants and whether any records were unavailable; never infer grants from damaged state."""
         found, unavailable = [], False
+        people = self._subject_store(auto_init=False)[0] if self.subject_mode else None
         for owner in self._folders():
             if owner == person:
                 continue
+            if people is not None:
+                from account_connections.storage import StateError
+
+                try:
+                    people.require_admitted(owner)
+                except StateError as exc:
+                    if exc.code == "person_inactive":
+                        continue
+                    unavailable = True
+                    continue
             try:
                 grant = self.control(owner).read()["shares"].get(person)
             except HktvError:
@@ -375,6 +596,8 @@ class Accounts:
             except HktvError:
                 raise HktvError("session_source_missing", log_detail="selected owner control unavailable") from None
         choice = self._sharing_call(sharing.resolve, person, selected, self._grant(grant))
+        if self.subject_mode:
+            self._require_admitted(choice.owner)
         return choice.owner, data, grant
 
     def select(self, person, owner, expected, grant=None):
@@ -382,6 +605,8 @@ class Accounts:
         with self._people_lock(), self.control(person).edit() as data:
             if owner == DEFAULT or owner not in self.known():
                 raise HktvError("not_connected")
+            if self.subject_mode:
+                self._require_admitted(owner)
             offered = self.control(owner).read()["shares"].get(person) if owner != person else None
             # Preserve the established public stale-own-form outcome.
             if owner == person and grant is not None:
@@ -402,6 +627,9 @@ class Accounts:
         with self._people_lock():  # no connect or other share can change ownership between check and write
             if member == owner or member not in self.known():
                 raise HktvError("not_connected")
+            if self.subject_mode:
+                self._require_admitted(owner)
+                self._require_admitted(member)
             self.control(member).read()  # a retained but unreadable identity cannot receive a new grant
             if not self.owns(owner) or type(history) is not bool:
                 raise HktvError("not_connected")
@@ -452,27 +680,53 @@ class Accounts:
 
     # -- who is calling ---------------------------------------------------------------------
 
-    def resolve(self, client_id: str | None, *, open_default: bool = False, person: str | None = None) -> HktvService:
+    def resolve(
+        self,
+        client_id: str | None,
+        *,
+        open_default: bool = False,
+        person: str | None = None,
+        identity: tuple[str, str] | None = None,
+    ) -> HktvService:
         """The account a caller acts for. ``open_default`` for a server without auth (stdio, tests)."""
         if client_id is None:
             if open_default:
                 return self.get(DEFAULT)
             raise HktvError("not_connected", log_detail="no token")
         if client_id == BEARER_CLIENT:
+            if self.subject_mode:
+                if identity is None:
+                    raise HktvError("not_connected", log_detail="missing verified subject")
+                person = self.resolve_subject(identity, readmit=False)
             return self.get(self.account_for(person)) if self.people else self.get(DEFAULT)
         raise HktvError("not_connected", log_detail="unknown client")
 
-    def admit(self, client_id, *, person=None, open_default=False, context=None, writing=False, history=False):
+    def admit(
+        self,
+        client_id,
+        *,
+        person=None,
+        identity=None,
+        open_default=False,
+        context=None,
+        writing=False,
+        history=False,
+    ):
         """Snapshot authorization and routing once per tool call, before any cache or provider access.
 
         Previously admitted work may finish on its captured service. It never resolves a different account
         halfway through a call. A context is an opaque MAC, not permission to choose an account.
         """
         if not self.people:
-            return self.resolve(client_id, open_default=open_default), None
+            return self.resolve(client_id, open_default=open_default), None, None
         if client_id != BEARER_CLIENT:
             raise HktvError("not_connected")
-        self.person(person)
+        if self.subject_mode:
+            if identity is None:
+                raise HktvError("not_connected", log_detail="missing verified subject")
+            person = self.resolve_subject(identity, readmit=False)
+        else:
+            self.person(person)
         with self._people_lock():
             owner, data, grant = self._selected(person)
             control = self.control(owner).read()
@@ -492,7 +746,7 @@ class Accounts:
                 self._sharing_call(
                     sharing.resolve, person, self._selection(data), self._grant(grant), capability="history"
                 )
-            return self.get(owner), token
+            return self.get(owner), token, person
 
     def get(self, account: str) -> HktvService:
         epoch = self.control(account).require_active()

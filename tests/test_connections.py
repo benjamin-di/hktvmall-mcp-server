@@ -85,7 +85,7 @@ class Browser(TestClient):
 
     def submit(self, page_headers, action, person=None, *, extra=None):
         """Press the page's button for ``action`` (and ``person``), as a browser would."""
-        page = self.get("/connections/", headers=page_headers).text
+        page = self.get("/", headers=page_headers).text
         for path, fields in forms(page):
             if path.endswith("/" + action) and (person is None or fields.get("person") == person):
                 return self.post(path, headers=page_headers, data={**fields, **(extra or {})})
@@ -109,7 +109,8 @@ def configured(accounts, tmp_path):  # noqa: F811
             tmp_path / "browser",
             cookie_name="__Host-hktvmall-connections",
             required_group="example-users",
-        )
+        ),
+        home="/",
     )
     portal = Connections(accounts, auth=auth, client=Login())
     return accounts, "second", auth, portal
@@ -173,7 +174,7 @@ def test_incomplete_reconnect_does_not_report_the_previous_session_as_connected(
             "cancelled",
             "reconnect_incomplete",
         )
-        assert "Sign-in did not complete" in browser.get("/connections/", headers=headers).text
+        assert "Sign-in did not complete" in browser.get("/", headers=headers).text
         assert browser.get("/connections/status", headers=headers).json()["state"] == "reconnect_incomplete"
     assert blob.read_bytes() == saved
     accounts.forget(account)
@@ -196,7 +197,7 @@ def test_new_sign_in_needs_cart_proof_for_its_own_generation(configured, caplog,
         assert browser.post(path + "/start", headers=headers).status_code == 200
         portal.client.window_state = "signed_in"
         assert browser.get(path + "/state", headers=headers).json()["state"] == "verifying"
-        assert "Verifying cart access" in browser.get("/connections/", headers=headers).text
+        assert "Verifying cart access" in browser.get("/", headers=headers).text
 
         transport = synthetic_cart(accounts, basket=basket)
         service = accounts.get(account)
@@ -213,7 +214,8 @@ def test_new_sign_in_needs_cart_proof_for_its_own_generation(configured, caplog,
         )
         service.keepalive()
         assert browser.get("/connections/status", headers=headers).json()["state"] == "connected"
-        assert "Connected ·" in browser.get("/connections/", headers=headers).text
+        connected_page = browser.get("/", headers=headers).text
+        assert '<span class="badge ok">Connected</span>' in connected_page and "s•••@example.com" in connected_page
 
 
 def test_cart_verification_cannot_promote_a_provider_rejected_session(configured, caplog):
@@ -247,9 +249,9 @@ def test_ui_reads_do_not_claim_a_connection_and_aged_owner_session_starts(config
 def test_first_visit_records_the_person_with_their_display_name_and_nothing_shared(configured):
     accounts, _, auth, portal = configured
     with client(portal) as browser:
-        page = browser.get("/connections/", headers=cookie(auth, "newcomer", name="New <Comer>"))
+        page = browser.get("/", headers=cookie(auth, "newcomer", name="New <Comer>"))
     assert page.status_code == 200 and "No HKTVmall account connected yet" in page.text
-    assert "Signed in to Connections as New &lt;Comer&gt;" in page.text
+    assert "Signed in as New &lt;Comer&gt;" in page.text
     assert "New <Comer>" not in page.text
     assert "Connect HKTVmall" in page.text and "ask them to share it" in page.text
     assert "newcomer" in accounts.known()
@@ -265,10 +267,10 @@ def test_the_owner_shares_from_the_page_and_the_member_sees_whose_account(config
     owner = cookie(auth, name="Alex Owner")
     member = cookie(auth, "third", name="Sam Member")
     with client(portal) as browser:
-        assert "Nobody else has used HKTVmall here yet" in browser.get("/connections/", headers=owner).text
-        browser.get("/connections/", headers=member)  # Sam opens the page once: now Sam is on the roster
-        page = browser.get("/connections/", headers=owner).text
-        assert "Shared with" in page and "Sam Member" in page and "cannot see your password" in page
+        assert "Nobody else has used HKTVmall here yet" in browser.get("/", headers=owner).text
+        browser.get("/", headers=member)  # Sam opens the page once: now Sam is on the roster
+        page = browser.get("/", headers=owner).text
+        assert "People with access" in page and "Sam Member" in page and "cannot see your password" in page
         assert accounts.resolve(BEARER_CLIENT, person="third").account_id == "third"
         aged = cookie(auth, fresh=False, name="Alex Owner")
         assert browser.submit(aged, "share", "third").status_code == 303
@@ -276,12 +278,12 @@ def test_the_owner_shares_from_the_page_and_the_member_sees_whose_account(config
         assert accounts.resolve(BEARER_CLIENT, person="third").account_id == "third"
         assert browser.submit(member, "select", "second").status_code == 303
         assert accounts.resolve(BEARER_CLIENT, person="third").account_id == "second"
-        member_page = browser.get("/connections/", headers=member).text
-        assert "Using Alex Owner's HKTVmall account." in member_page and "Leave shared account" in member_page
+        member_page = browser.get("/", headers=member).text
+        assert "Alex Owner’s HKTVmall account" in member_page and "Leave shared account" in member_page
         for action in ("disconnect", "share", "unshare"):
             assert f'action="/connections/{action}"' not in member_page
-        owner_page = browser.get("/connections/", headers=owner).text
-        assert "<strong>✓ Sam Member</strong>" in owner_page and "· Shared</span>" in owner_page
+        owner_page = browser.get("/", headers=owner).text
+        assert "<b>Sam Member</b>" in owner_page and '<span class="badge ok">Shared</span>' in owner_page
         # The order-history checkbox sits outside the share form so the buttons share a row; form= keeps it bound.
         assert 'form="share-third"' in owner_page and 'action="/connections/share" id="share-third"' in owner_page
         assert browser.submit(member, "leave", "second").status_code == 303
@@ -297,7 +299,7 @@ def test_members_cannot_manage_and_strangers_cannot_reach_a_connection(configure
     accounts, _, auth, portal = configured
     member = cookie(auth, "third")
     with client(portal) as browser:
-        browser.get("/connections/", headers=member)
+        browser.get("/", headers=member)
         browser.submit(cookie(auth), "share", "third")
         record = accounts.control("second").read()
         fields = {"epoch": record["epoch"], "state": record["state"]}
@@ -310,7 +312,7 @@ def test_members_cannot_manage_and_strangers_cannot_reach_a_connection(configure
         assert refused.status_code == 409
         assert accounts.control("second").read() == record
         # Another person cannot remove a member, and nobody can stop using a connection not shared with them.
-        browser.get("/connections/", headers=cookie(auth, "fourth"))
+        browser.get("/", headers=cookie(auth, "fourth"))
         leave = browser.post("/connections/leave", headers=cookie(auth, "fourth"), data={**fields, "person": "second"})
         assert leave.status_code == 409 and accounts.control("second").read()["shared_with"] == ["third"]
         # No origin, no action.
@@ -319,14 +321,18 @@ def test_members_cannot_manage_and_strangers_cannot_reach_a_connection(configure
             browser.post("/connections/unshare", headers=no_origin, data={**fields, "person": "third"}).status_code
             == 403
         )
-        page = browser.get("/connections/", headers=cookie(auth)).text
-        assert "has their own HKTVmall connection" not in page and "✓ Example person" in page
+        page = browser.get("/", headers=cookie(auth)).text
+        assert (
+            "has their own HKTVmall connection" not in page
+            and '<b>Example person <span class="muted">(third)</span></b>' in page
+            and '<span class="badge ok">Shared</span>' in page
+        )
 
 
 def test_a_member_never_sees_the_owners_sign_in_link(configured, monkeypatch):
     accounts, account, auth, portal = configured
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth, "third"))
+        browser.get("/", headers=cookie(auth, "third"))
         browser.submit(cookie(auth), "share", "third")
         browser.submit(cookie(auth, "third"), "select", "second")
         original = portal.status
@@ -338,7 +344,7 @@ def test_a_member_never_sees_the_owners_sign_in_link(configured, monkeypatch):
             ),
         )
         member = browser.get("/connections/status", headers=cookie(auth, "third")).json()
-        page = browser.get("/connections/", headers=cookie(auth, "third")).text
+        page = browser.get("/", headers=cookie(auth, "third")).text
     assert member == {"role": "member", "owner": account, "state": "connecting"}
     assert "/connect/x" not in page and "is reconnecting HKTVmall" in page
 
@@ -346,11 +352,11 @@ def test_a_member_never_sees_the_owners_sign_in_link(configured, monkeypatch):
 def test_sharing_stays_available_while_the_owner_reconnects(configured):
     accounts, _, auth, portal = configured
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth, "third"))
+        browser.get("/", headers=cookie(auth, "third"))
         browser.submit(cookie(auth), "share", "third")
         browser.post("/connections/start", headers=cookie(auth))
-        page = browser.get("/connections/", headers=cookie(auth)).text
-        assert "Continue sign-in" in page and "Shared with" in page
+        page = browser.get("/", headers=cookie(auth)).text
+        assert "Continue sign-in" in page and "People with access" in page
         assert browser.submit(cookie(auth), "unshare", "third").status_code == 303
     assert accounts.control("second").read()["shared_with"] == []
 
@@ -362,8 +368,11 @@ def test_first_sign_in_explains_sharing_without_offering_an_empty_account(config
         for connecting in (False, True):
             if connecting:
                 browser.post("/connections/start", headers=headers)
-            page = browser.get("/connections/", headers=headers).text
-            assert "<h2>Sharing</h2>" in page and "You do not need to connect an account of your own" in page
+            page = browser.get("/", headers=headers).text
+            assert (
+                '<h2 id="sharing-heading">Sharing</h2>' in page
+                and "You do not need to connect an account of your own" in page
+            )
             assert 'action="/connections/share"' not in page
 
 
@@ -371,8 +380,8 @@ def test_people_with_the_same_display_name_can_be_distinguished_when_sharing(con
     _, _, auth, portal = configured
     with client(portal) as browser:
         for person in ("third", "fourth"):
-            browser.get("/connections/", headers=cookie(auth, person, name="Same Name"))
-        page = browser.get("/connections/", headers=cookie(auth)).text
+            browser.get("/", headers=cookie(auth, person, name="Same Name"))
+        page = browser.get("/", headers=cookie(auth)).text
     assert 'Same Name <span class="muted">(third)</span>' in page
     assert 'Same Name <span class="muted">(fourth)</span>' in page
 
@@ -404,7 +413,7 @@ def test_people_with_owned_connections_and_other_shares_can_receive_offers(confi
     accounts.share("third", "fourth", *control_of(accounts, "third"))
     choose(accounts, "fourth", "third")
     with client(portal) as browser:
-        page = browser.get("/connections/", headers=cookie(auth)).text
+        page = browser.get("/", headers=cookie(auth)).text
         assert "Kim" in page
         assert "Lee" in page
         assert browser.submit(cookie(auth), "share", "third").status_code == 303
@@ -419,15 +428,15 @@ def test_owned_and_shared_controls_are_independent_and_stale_selection_forms_cha
     owner, member = cookie(auth), cookie(auth, "third")
     with client(portal) as browser:
         assert browser.submit(owner, "share", "third", extra={"history": "1"}).status_code == 303
-        page = browser.get("/connections/", headers=member).text
-        assert page.index("Shared accounts available to me") < page.index("<h2>Shared with</h2>")
+        page = browser.get("/", headers=member).text
+        assert page.index("Shared with me") < page.index("People with access")
         offered = next(
             fields for action, fields in forms(page) if action.endswith("/select") and fields["person"] == "second"
         )
         assert "and read its order history" in page
         assert browser.post("/connections/select", headers=member, data=offered).status_code == 303
         assert accounts.account_for("third") == "second"
-        assert "Shared with" in browser.get("/connections/", headers=member).text  # manages their own slot
+        assert "People with access" in browser.get("/", headers=member).text  # manages their own slot
         assert browser.submit(member, "select", "third").status_code == 303
         assert browser.post("/connections/select", headers=member, data=offered).status_code == 409
         assert accounts.account_for("third") == "third"
@@ -474,12 +483,10 @@ def test_selection_cannot_target_the_default_account_or_accept_forged_grants(con
     accounts, _, auth, portal = configured
     member = cookie(auth, "third")
     with client(portal) as browser:
-        browser.get("/connections/", headers=member)
+        browser.get("/", headers=member)
         browser.submit(cookie(auth), "share", "third")
         offered = next(
-            fields
-            for action, fields in forms(browser.get("/connections/", headers=member).text)
-            if action.endswith("/select")
+            fields for action, fields in forms(browser.get("/", headers=member).text) if action.endswith("/select")
         )
         for target, grant in (
             ("default", "own"),
@@ -515,7 +522,7 @@ def test_unavailable_records_preserve_healthy_choices_and_owner_management(confi
         control_path.write_text("damaged")
     member = cookie(auth, "third")
     with client(portal) as browser:
-        page = browser.get("/connections/", headers=member)
+        page = browser.get("/", headers=member)
         assert page.status_code == 200 and "administrator’s attention" in page.text
         assert "Use my account" in page.text and "Disconnect" in page.text and "Stop sharing" in page.text
         assert any(action.endswith("/select") and fields["person"] == "fourth" for action, fields in forms(page.text))
@@ -544,18 +551,14 @@ def test_leaving_after_scope_change_clears_stale_selection_but_preserves_another
         browser.submit(owner, "share", "third")
         browser.submit(member, "select", "second")
         old_leave = next(
-            fields
-            for action, fields in forms(browser.get("/connections/", headers=member).text)
-            if action.endswith("/leave")
+            fields for action, fields in forms(browser.get("/", headers=member).text) if action.endswith("/leave")
         )
         browser.submit(owner, "share", "third", extra={"history": "1"})
         before = accounts.control("third").read()
         assert browser.post("/connections/leave", headers=member, data=old_leave).status_code == 409
         assert accounts.control("third").read() == before
         leave = next(
-            fields
-            for action, fields in forms(browser.get("/connections/", headers=member).text)
-            if action.endswith("/leave")
+            fields for action, fields in forms(browser.get("/", headers=member).text) if action.endswith("/leave")
         )
         if switch_first:
             browser.submit(member, "select", "third")
@@ -607,7 +610,7 @@ def test_disconnect_preserves_record_budgets_identity_sharing_and_generation_but
     retained = service.state.path
     before = retained.read_bytes() if retained.exists() else None
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth, "third"))
+        browser.get("/", headers=cookie(auth, "third"))
         browser.submit(cookie(auth), "share", "third")
         browser.submit(cookie(auth, "third"), "select", "second")
         assert browser.post("/connections/start", headers=cookie(auth)).status_code == 303
@@ -705,7 +708,7 @@ def test_real_http_mcp_requires_bearer_and_a_verified_person(configured):
         }
         link = call("hktv_connect", [("Authorization", "Bearer backend-only"), ("X-Fleet-Person", "second")]).json()
         content = link["result"].get("structuredContent") or json.loads(link["result"]["content"][0]["text"])
-        assert content == {"url": PUBLIC + "/connections/", "expires_at": None}
+        assert content == {"url": PUBLIC + "/", "expires_at": None}
         # MCP calls and rejected retired entry routes allocate no human attempt.
         assert browser.get("/connect?req=retired").status_code == 404
         assert not mcp.connections.relay.links(account)
@@ -763,7 +766,7 @@ def test_stale_owner_forms_and_cancel_cannot_mutate_new_attempt_or_credentials(c
     blob = accounts.directory / account / "session.bin"
     before = blob.read_bytes()
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth, "third"))
+        browser.get("/", headers=cookie(auth, "third"))
         first = browser.post("/connections/start", headers=cookie(auth), data=stale)
         assert first.status_code == 303
         old_epoch = control.read()["epoch"]
@@ -772,7 +775,7 @@ def test_stale_owner_forms_and_cancel_cannot_mutate_new_attempt_or_credentials(c
         current = control.read()
         for action in ("start", "disconnect"):
             rejected = browser.post("/connections/" + action, headers=cookie(auth), data=stale)
-            assert rejected.status_code == 409 and 'href="/connections/"' in rejected.text
+            assert rejected.status_code == 409 and 'href="/"' in rejected.text
         rejected = browser.post("/connections/share", headers=cookie(auth), data={**stale, "person": "third"})
         assert rejected.status_code == 409
         assert (
@@ -796,7 +799,7 @@ def test_stale_owner_forms_and_cancel_cannot_mutate_new_attempt_or_credentials(c
 def test_owner_forms_require_captured_epoch_and_state(configured):
     accounts, account, auth, portal = configured
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth))  # records the display name
+        browser.get("/", headers=cookie(auth))  # records the display name
         before = accounts.control(account).read()
         for action in ("start", "disconnect", "share", "unshare", "leave", "select"):
             assert (
@@ -811,11 +814,11 @@ def test_owner_forms_require_captured_epoch_and_state(configured):
 def test_signed_out_home_goes_straight_to_sign_in_and_owner_links_open_the_window(configured):
     accounts, account, auth, portal = configured
     with client(portal) as browser:
-        home = browser.get("/connections/", follow_redirects=False)
+        home = browser.get("/", follow_redirects=False)
         assert home.status_code == 303 and home.headers["location"].endswith("/connections/login")
         assert "?reauth=1" not in home.headers["location"]
         browser.post("/connections/start", headers=cookie(auth))  # pins the owner
-        mismatch = browser.get("/connections/", headers=cookie(auth, subject="another-subject"))
+        mismatch = browser.get("/", headers=cookie(auth, subject="another-subject"))
         assert mismatch.status_code == 200 and "cannot manage this HKTVmall connection" in mismatch.text
         assert 'action="/connections/logout"' in mismatch.text
         made = browser.post("/connections/start", headers=cookie(auth), follow_redirects=False)
@@ -855,7 +858,7 @@ def test_oversized_forms_are_refused(configured):
 def test_aged_sign_in_renders_connect_form_and_refusals_explain(configured):
     _, _, auth, portal = configured
     with client(portal) as browser:
-        aged = browser.get("/connections/", headers=cookie(auth, fresh=False)).text
+        aged = browser.get("/", headers=cookie(auth, fresh=False)).text
         assert 'action="/connections/start"' in aged
         assert "?reauth=1" not in aged and "Verify and" not in aged
         signed_out = browser.post("/connections/start", headers={"Origin": PUBLIC})
@@ -893,12 +896,12 @@ def test_every_connection_mutation_requires_the_exact_origin_and_a_browser_sessi
     connect(accounts, "third", "third@example.com", "third-session")
     owner, member = cookie(auth), cookie(auth, "third")
     with client(portal) as browser:
-        browser.get("/connections/", headers=member)
+        browser.get("/", headers=member)
         browser.submit(owner, "share", "third")
         browser.submit(member, "select", account)
         actor = "third" if action in ("leave", "select") else account
         headers = member if actor == "third" else owner
-        candidates = forms(browser.get("/connections/", headers=headers).text)
+        candidates = forms(browser.get("/", headers=headers).text)
         path, fields = next((path, fields) for path, fields in candidates if path.endswith("/" + action))
         before = {person: accounts.control(person).read() for person in accounts.known()}
         blobs = {person: (accounts.directory / person / "session.bin").read_bytes() for person in before}
@@ -922,9 +925,9 @@ def test_every_connection_mutation_requires_the_exact_origin_and_a_browser_sessi
 def test_aged_session_executes_start_and_share_without_step_up(configured, action):
     accounts, account, auth, portal = configured
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth, "third"))
+        browser.get("/", headers=cookie(auth, "third"))
         aged = cookie(auth, fresh=False)
-        page = browser.get("/connections/", headers=aged).text
+        page = browser.get("/", headers=aged).text
         assert "?reauth=1" not in page and "Verify and" not in page
         path, fields = next((path, fields) for path, fields in forms(page) if path.endswith("/" + action))
         before = accounts.control(account).read()
@@ -940,7 +943,7 @@ def test_interrupted_disconnect_stays_blocked_after_restart_even_with_retained_c
 
     accounts, account, auth, portal = configured
     with client(portal) as browser:
-        browser.get("/connections/", headers=cookie(auth, "third"))
+        browser.get("/", headers=cookie(auth, "third"))
         browser.submit(cookie(auth), "share", "third")
         browser.submit(cookie(auth, "third"), "select", account)
         blob = accounts.directory / account / "session.bin"
@@ -962,7 +965,7 @@ def test_interrupted_disconnect_stays_blocked_after_restart_even_with_retained_c
             restarted.resolve(BEARER_CLIENT, person=person)
     rebuilt = Connections(restarted, auth=auth, client=Login())
     with client(rebuilt) as browser:
-        page = browser.get("/connections/", headers=cookie(auth))
+        page = browser.get("/", headers=cookie(auth))
         assert "Access stopped" in page.text and "Finish disconnecting" in page.text
         assert browser.submit(cookie(auth), "disconnect").status_code == 303
     after = restarted.control(account).read()
@@ -980,11 +983,11 @@ def test_start_new_sign_in_shows_view_layout_preserves_window_on_429_and_fences_
         assert first.status_code == 303
         first_path = urlsplit(first.headers["location"]).path
         assert browser.post(first_path + "/start", headers=headers, json={"layout": "phone"}).status_code == 200
-        page = browser.get("/connections/", headers=headers).text
+        page = browser.get("/", headers=headers).text
         assert "Sign-in in progress (mobile view)" in page
         assert "Continue sign-in" in page
         assert "Start new sign-in" in page
-        aged_page = browser.get("/connections/", headers=cookie(auth, fresh=False)).text
+        aged_page = browser.get("/", headers=cookie(auth, fresh=False)).text
         assert "Start new sign-in" in aged_page
         assert 'action="/connections/start"' in aged_page
         assert "Verify and" not in aged_page and "?reauth=1" not in aged_page
@@ -1019,8 +1022,8 @@ def test_start_new_sign_in_shows_view_layout_preserves_window_on_429_and_fences_
         link = portal.relay.links(account)[-1]
         link.state = "saving"
         assert browser.post("/connections/start", headers=headers).status_code == 409
-        assert "Saving connection" in browser.get("/connections/", headers=headers).text
-        assert "Start new sign-in" not in browser.get("/connections/", headers=headers).text
+        assert "Saving connection" in browser.get("/", headers=headers).text
+        assert "Start new sign-in" not in browser.get("/", headers=headers).text
 
         # Concurrent tab during teardown cannot open or start the replacement link.
         link.state = "waiting"
@@ -1290,25 +1293,271 @@ def test_adoption_lock_race_cancelled_retry_and_disconnect_stuck_close(configure
             portal.relay._links["live2"] = Link(
                 "live2", "other4", 2.0, 9_999_999_999.0, "https://app.example.com/connect/live2", {}, "other4"
             )
-        orig_cancel = portal._cancel_and_check
+        orig_cancel = portal.relay.cancel
+        cancel_calls = []
 
         def fill_retired_during_drain(link):
+            cancel_calls.append(link.id)
             with portal.relay._lock:
                 portal.relay._retired["r2"] = Link(
                     "r2", "other2", 0.0, 1.0, "https://app.example.com/connect/r2", {}, "other2"
                 )
             return orig_cancel(link)
 
-        portal._cancel_and_check = fill_retired_during_drain
+        portal.relay.cancel = fill_retired_during_drain
         try:
             assert browser.post("/connections/start", headers=headers).status_code == 303
+            assert cancel_calls
             with portal.relay._lock:
                 assert len(portal.relay._links) <= portal.relay.max_links
         finally:
-            portal._cancel_and_check = orig_cancel
+            portal.relay.cancel = orig_cancel
             with portal.relay._lock:
                 portal.relay._retired.pop("r1", None)
                 portal.relay._retired.pop("r2", None)
                 portal.relay._links.pop("live1", None)
                 portal.relay._links.pop("live2", None)
             portal.relay.max_links = 50
+
+
+def test_start_toctou_between_snapshot_and_replace_preserves_adopted_generation(configured):
+    """A link finishing adopt_owned() after _snapshot_links and before Relay.replace() returns 409, not 303."""
+    accounts, account, auth, portal = configured
+    headers = cookie(auth)
+    with client(portal) as browser:
+        first = browser.post("/connections/start", headers=headers)
+        assert first.status_code == 303
+        first_path = urlsplit(first.headers["location"]).path
+        assert browser.post(first_path + "/start", headers=headers).status_code == 200
+        old_link = portal.relay.links(account)[-1]
+        epoch_before = accounts.control(account).read()["epoch"]
+        gen_before = accounts.control(account).read()["generation"]
+        made_before = len(portal.relay._made.get(account, ()))
+
+        orig_replace = portal.relay.replace
+        hook_ran = []
+
+        def complete_before_replace(*args, **kwargs):
+            hook_ran.append(True)
+            accounts.adopt_owned(account, epoch_before, EMAIL, cookies("adopted-in-window"), "Synthetic Browser")
+            with old_link.lock:
+                old_link.window_id = None
+                old_link.state = "verifying"
+            return orig_replace(*args, **kwargs)
+
+        portal.relay.replace = complete_before_replace
+        try:
+            resp = browser.post("/connections/start", headers=headers)
+        finally:
+            portal.relay.replace = orig_replace
+
+        assert hook_ran
+        assert resp.status_code == 409
+        assert "just completed" in resp.text
+        after = accounts.control(account).read()
+        assert after["epoch"] == epoch_before
+        assert after["generation"] == gen_before + 1
+        assert accounts.get(account).session.status()["generation"] == gen_before + 1
+        assert len(portal.relay._made.get(account, ())) == made_before
+
+
+def test_start_saving_records_pending_close_for_subsequent_retry(configured):
+    """When start() hits outcome=='saving', it records still_open in _pending_close so a retry after save gets 409."""
+    accounts, account, auth, portal = configured
+    headers = cookie(auth)
+    with client(portal) as browser:
+        first = browser.post("/connections/start", headers=headers)
+        assert first.status_code == 303
+        first_path = urlsplit(first.headers["location"]).path
+        assert browser.post(first_path + "/start", headers=headers).status_code == 200
+        old_link = portal.relay.links(account)[-1]
+        epoch_before = accounts.control(account).read()["epoch"]
+        with old_link.lock:
+            old_link.state = "saving"
+
+        saving_resp = browser.post("/connections/start", headers=headers)
+        assert saving_resp.status_code == 409
+        assert "still finishing" in saving_resp.text
+        assert old_link in portal._pending_close.get(account, [])
+
+        # Save completes; retrying without replace must still hit _pending_close completion guard.
+        with old_link.lock:
+            old_link.window_id = None
+            old_link.state = "verifying"
+
+        retry_resp = browser.post("/connections/start", headers=headers)
+        assert retry_resp.status_code == 409
+        assert "just completed" in retry_resp.text
+        assert accounts.control(account).read()["epoch"] == epoch_before
+        assert account not in portal._pending_close
+
+
+def test_connection_pages_render_kit_structure_badges_escaping_and_suite(configured):
+    from signin_window.connections import SuiteDirectory
+
+    accounts, account, auth, portal = configured
+    synthetic_cart(accounts)
+    accounts.get(account).keepalive()
+    accounts.note_name(account, "Alex O'Owner")
+    connect(accounts, "third", "third@example.com", "third-session")
+    accounts.note_name("third", "Sam O'Member")
+    accounts.share(account, "third", *control_of(accounts, account), history=True)
+    choose(accounts, "third", account)
+
+    # Without a suite directory, no switcher is rendered.
+    with client(portal) as browser:
+        owner_page = browser.get("/", headers=cookie(auth, account, name="Alex <Owner>")).text
+        assert '<details class="suite-switch">' not in owner_page
+        assert '<section class="panel hero"' in owner_page
+        assert '<span class="badge ok">Connected</span>' in owner_page
+        assert '<dl class="facts">' in owner_page
+        assert '<ul class="rows">' in owner_page
+        assert '<span class="avatar" aria-hidden="true">S</span>' in owner_page
+        assert "Sam O&#x27;Member" in owner_page and "Sam O'Member" not in owner_page
+        assert "Alex &lt;Owner&gt;" in owner_page and "Alex <Owner>" not in owner_page
+        assert '<details class="manage"><summary>Disconnect HKTVmall…</summary>' in owner_page
+        start_forms = [(a, f) for a, f in forms(owner_page) if a == "/connections/start"]
+        assert len(start_forms) == 1 and set(start_forms[0][1]) == {"epoch", "state"}
+
+        # Member using shared account sees hero "In use", switch-back and leave forms, and no owner actions.
+        member_page = browser.get("/", headers=cookie(auth, "third", name="Sam & Member")).text
+        assert '<span class="badge ok">In use</span>' in member_page
+        assert "Alex Owner’s HKTVmall account" in member_page
+        assert "Sam &amp; Member" in member_page and "Sam & Member" not in member_page
+        assert any(a == "/connections/select" and f["person"] == "third" for a, f in forms(member_page))
+        assert any(a == "/connections/leave" and f["person"] == account for a, f in forms(member_page))
+
+        # Not-connected newcomer sees warn badge and primary Connect HKTVmall form.
+        newcomer_page = browser.get("/", headers=cookie(auth, "fourth", name="Robin")).text
+        assert '<span class="badge warn">Not connected</span>' in newcomer_page
+        assert any(a == "/connections/start" for a, _ in forms(newcomer_page))
+
+        # Connecting state shows info badge and Continue / Start new sign-in actions.
+        browser.post("/connections/start", headers=cookie(auth, account))
+        connecting_page = browser.get("/", headers=cookie(auth, account)).text
+        assert '<span class="badge info">Connecting…</span>' in connecting_page
+        assert "Continue sign-in" in connecting_page and "Start new sign-in" in connecting_page
+
+        # Refused (wrong subject) and 409 conflict pages render bad/warn badges.
+        refused_page = browser.get("/", headers=cookie(auth, account, subject="other")).text
+        assert '<span class="badge bad">Access refused</span>' in refused_page
+        conflict = browser.post(
+            "/connections/start", headers=cookie(auth, account), data={"epoch": "stale", "state": "active"}
+        )
+        assert conflict.status_code == 409 and '<span class="badge warn">Refresh needed</span>' in conflict.text
+
+    # With a suite directory configured, the Apps switcher appears on signed-in pages and respects groups.
+    directory = SuiteDirectory.from_json(
+        json.dumps(
+            {
+                "name": "Example",
+                "apps": [
+                    {
+                        "label": "HKTVmall",
+                        "url": PUBLIC + "/",
+                        "section": "Accounts",
+                        "description": "Groceries",
+                        "groups": ["example-users"],
+                    },
+                    {
+                        "label": "Household",
+                        "url": "https://household.example.com/",
+                        "section": "Workspaces",
+                        "description": "Spending",
+                        "groups": ["example-users"],
+                    },
+                    {
+                        "label": "Admin",
+                        "url": "https://admin.example.com/",
+                        "section": "Workspaces",
+                        "groups": ["admins-only"],
+                    },
+                ],
+            }
+        )
+    )
+    auth.suite_directory = directory
+    with client(portal) as browser:
+        with_suite = browser.get("/", headers=cookie(auth, account, name="Alex")).text
+        assert 'details class="suite-switch"' in with_suite
+        assert "https://household.example.com/" in with_suite
+        assert "https://admin.example.com/" not in with_suite
+        conflict_suite = browser.post(
+            "/connections/start", headers=cookie(auth, account), data={"epoch": "stale", "state": "active"}
+        )
+        assert conflict_suite.status_code == 409 and 'details class="suite-switch"' in conflict_suite.text
+        refused_suite = browser.get("/", headers=cookie(auth, account, subject="other")).text
+        assert "Access refused" in refused_suite and 'details class="suite-switch"' not in refused_suite
+
+
+def test_canonical_root_home_redirects_oidc_callback_and_prg_actions(configured, tmp_path):
+    from oidc_provider import Provider
+    from starlette.applications import Starlette
+
+    from hktvmall_mcp.connections import BrowserRoutes, configured_auth
+
+    accounts, account, auth, portal = configured
+    assert portal.relay.text.return_url == "/"
+
+    # GET / (200 signed in), GET /connections and GET /connections/ (308 -> /, Cache-Control: no-store)
+    # work both directly and through BrowserRoutes.
+    wrapped = BrowserRoutes(Starlette(), portal)
+    headers = cookie(auth, account)
+    for app in (portal.app, wrapped):
+        with TestClient(app, base_url=PUBLIC, follow_redirects=False) as browser:
+            home = browser.get("/", headers=headers)
+            assert home.status_code == 200
+            for legacy in ("/connections", "/connections/"):
+                redirect = browser.get(legacy, headers=headers)
+                assert redirect.status_code == 308
+                assert redirect.headers["location"] == "/"
+                assert redirect.headers["cache-control"] == "no-store"
+
+    # POST actions (share, select, leave, unshare, disconnect) PRG-redirect 303 -> /.
+    connect(accounts, "third", "third@example.com", "third-session")
+    owner = cookie(auth, account)
+    member = cookie(auth, "third")
+    with client(portal) as browser:
+        for who, action, target in (
+            (owner, "share", "third"),
+            (member, "select", account),
+            (member, "leave", account),
+            (owner, "share", "third"),
+            (owner, "unshare", "third"),
+            (owner, "disconnect", None),
+        ):
+            resp = browser.submit(who, action, target)
+            assert resp.status_code == 303
+            assert resp.headers["location"] == "/"
+
+    # configured_auth sets home="/", so OIDC login -> callback redirects 303 -> /.
+    provider = Provider(issuer="https://identity.example.com")
+    oidc_auth, claim = configured_auth(
+        accounts.settings,
+        {
+            "HKTVMALL_CONNECTIONS_ISSUER": provider.issuer,
+            "HKTVMALL_CONNECTIONS_CLIENT_ID": "hktvmall-connections",
+            "HKTVMALL_CONNECTIONS_GROUP": "example-users",
+        },
+    )
+    assert oidc_auth.home == "/"
+    # Wire synthetic provider transport onto configured_auth's OAuth client.
+    oidc_portal = Connections(
+        accounts,
+        auth=BrowserAuth(
+            oidc_auth.config,
+            transport=provider.transport(),
+            home="/",
+        ),
+        claim=claim,
+        client=Login(),
+    )
+    with TestClient(oidc_portal.app, base_url=PUBLIC, follow_redirects=False) as browser:
+        start = browser.get("/connections/login")
+        assert start.status_code == 302
+        callback_url = provider.authorize(start.headers["location"], subject="subject-two")
+        callback_path = urlsplit(callback_url).path + "?" + urlsplit(callback_url).query
+        done = browser.get(callback_path)
+        assert done.status_code == 303
+        assert done.headers["location"] == "/"
+        assert browser.get("/").status_code == 200

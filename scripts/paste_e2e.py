@@ -173,6 +173,7 @@ async def main() -> int:
                 allow_loopback_http=True,
             ),
             transport=provider.transport(),
+            home="/",
         )
         mcp = create_server(accounts, auth=static, browser_auth=auth)
         app = mcp.http_app(**HTTP_OPTIONS, middleware=[Middleware(BrowserRoutes, connections=mcp.connections)])
@@ -196,7 +197,7 @@ async def main() -> int:
         await context.grant_permissions(["clipboard-write"], origin=base)
         page = await context.new_page()
         await page.goto(base + "/connections/login")
-        await page.wait_for_url(base + "/connections/")
+        await page.wait_for_url(base + "/")
         await page.get_by_text("No HKTVmall account connected yet").wait_for()
         await page.get_by_role("button", name="Connect HKTVmall", exact=True).click()
         await page.wait_for_url(base + "/connect/*")
@@ -210,7 +211,7 @@ async def main() -> int:
         await other.add_cookies([{"name": "synthetic-subject", "value": "subject-one", "url": base}])
         wrong = await other.new_page()
         await wrong.goto(base + "/connections/login")
-        await wrong.wait_for_url(base + "/connections/")
+        await wrong.wait_for_url(base + "/")
         assert (await other.request.get(page.url + "/state")).status == 404
         assert (await other.request.get(page.url + "/novnc/vnc.html")).status == 404
         assert (await other.request.post(page.url + "/start", headers={"Origin": base})).status == 404
@@ -242,7 +243,7 @@ async def main() -> int:
         await page.close(run_before_unload=True)
         assert open_windows(windows), "closing the page must retain a resumable window"
         page = await context.new_page()
-        await page.goto(base + "/connections/")
+        await page.goto(base + "/")
         await page.get_by_role("link", name="Continue sign-in", exact=True).click()
         await page.wait_for_selector("iframe")
         await page.get_by_role("button", name="Cancel sign-in", exact=True).click()
@@ -258,7 +259,7 @@ async def main() -> int:
                       f"error={w.error}", file=sys.stderr)  # fmt: skip
             return 1
         print("page closure retained the window; explicit cancellation closed it")
-        await page.goto(base + "/connections/")
+        await page.goto(base + "/")
         await page.get_by_role("button", name="Connect HKTVmall", exact=True).click()
         await page.wait_for_url(base + "/connect/*")
         # Owner-bound: the window opens on its own, without an intro to click through.
@@ -276,12 +277,13 @@ async def main() -> int:
             await asyncio.sleep(0.05)
         assert saved.exists(), "page closure lost the completed sign-in"
         page = await context.new_page()
-        await page.goto(base + "/connections/")
-        await page.get_by_text("Verifying cart access ·", exact=False).wait_for()
+        my_account = page.get_by_role("article", name="My account")
+        await page.goto(base + "/")
+        await my_account.get_by_text("Verifying cart access", exact=False).wait_for()
         stop = threading.Event()
         stop.set()
         await asyncio.to_thread(_keepalive_loop, accounts, stop)
-        await page.get_by_text("Connected ·", exact=False).wait_for()
+        await my_account.get_by_text("Connected", exact=True).wait_for()
         print("completed sign-in survived page closure; Connections waited for the cart check")
 
         async def connection(person):
@@ -325,17 +327,23 @@ async def main() -> int:
             "Synthetic Browser",
         )
         assert await connection("first") == {"owner": "first", "shared": False}
+        sharing = page.get_by_role("article", name="People with access")
+        member_row = sharing.get_by_role("listitem").filter(has_text="Example One")
         await page.reload()
-        await page.get_by_role("button", name="Share", exact=True).click()
-        await page.get_by_text("✓ Example One").wait_for()
+        await member_row.get_by_role("button", name="Share", exact=True).click()
+        await member_row.get_by_text("Shared", exact=True).wait_for()
         assert await connection("first") == {"owner": "first", "shared": False}  # an offer never routes calls
+        wrong_selected = wrong.get_by_role("region", name="Your assistant’s basket")
+        wrong_own = wrong.get_by_role("article", name="My account")
+        wrong_shared = wrong.get_by_role("article", name="Shared with me")
+        offer_row = wrong_shared.get_by_role("listitem").filter(has_text="Example One")
         await wrong.set_viewport_size({"width": 360, "height": 800})
-        await wrong.goto(base + "/connections/")
-        await wrong.get_by_text("Order history is not shared.", exact=False).wait_for()
-        use_shared = wrong.get_by_role("button", name="Use Example One's account", exact=True)
+        await wrong.goto(base + "/")
+        await offer_row.get_by_text("order history not shared", exact=False).wait_for()
+        use_shared = offer_row.get_by_role("button", name="Use Example One’s account", exact=True)
         await use_shared.focus()
         await wrong.keyboard.press("Enter")
-        await wrong.get_by_text("Using Example One's HKTVmall account.", exact=True).wait_for()
+        await wrong_selected.get_by_text("Example One’s HKTVmall account", exact=True).wait_for()
         assert await connection("first") == {"owner": "second", "shared": True}
         assert await wrong.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         artifacts = os.environ.get("HKTVMALL_E2E_ARTIFACTS")
@@ -343,9 +351,9 @@ async def main() -> int:
             folder = Path(artifacts)
             folder.mkdir(parents=True, exist_ok=True)
             await wrong.screenshot(path=str(folder / "account-selection-mobile.png"), full_page=True)
-        await wrong.get_by_text("Disconnect my account", exact=True).click()
-        await wrong.get_by_role("button", name="Disconnect", exact=True).click()
-        await wrong.get_by_text("Disconnected", exact=False).wait_for()
+        await wrong_own.get_by_text("Disconnect HKTVmall…", exact=True).click()
+        await wrong_own.get_by_role("button", name="Disconnect", exact=True).click()
+        await wrong_own.get_by_text("Disconnected", exact=True).wait_for()
         assert await connection("first") == {"owner": "second", "shared": True}
         assert not (accounts.directory / "first" / "session.bin").exists()
         # Renewing the owned slot does not select it over the shared one.
@@ -368,26 +376,26 @@ async def main() -> int:
         )
         await wrong.reload()
         assert await connection("first") == {"owner": "second", "shared": True}
-        await wrong.get_by_role("button", name="Use my account", exact=True).click()
+        await wrong_own.get_by_role("button", name="Use my account", exact=True).click()
         assert await connection("first") == {"owner": "first", "shared": False}
-        await wrong.get_by_role("button", name="Use Example One's account", exact=True).click()
-        await page.get_by_role("button", name="Stop sharing", exact=True).click()
+        await offer_row.get_by_role("button", name="Use Example One’s account", exact=True).click()
+        await member_row.get_by_role("button", name="Stop sharing", exact=True).click()
         assert (await connection("first"))["code"] == "shared_access_removed"
         await wrong.reload()
-        await wrong.get_by_text("was removed or changed", exact=False).wait_for()
-        await page.get_by_role("button", name="Share", exact=True).click()
+        await wrong_selected.get_by_text("was removed or changed", exact=False).wait_for()
+        await member_row.get_by_role("button", name="Share", exact=True).click()
         assert (await connection("first"))["code"] == "shared_access_removed"  # regrant needs a new choice
         await wrong.reload()
-        await wrong.get_by_role("button", name="Use Example One's account", exact=True).click()
-        await wrong.get_by_role("button", name="Leave shared account", exact=True).click()
-        await wrong.get_by_text("No account selected.", exact=False).wait_for()
+        await offer_row.get_by_role("button", name="Use Example One’s account", exact=True).click()
+        await wrong_selected.get_by_role("button", name="Leave shared account", exact=True).click()
+        await wrong_selected.get_by_text("No account selected", exact=True).wait_for()
         assert (await connection("first"))["code"] == "account_selection_needed"
         assert (accounts.directory / "first" / "session.bin").exists()  # no fallback; credentials retained
         print("mobile/keyboard account choice, owned disconnect/reconnect, revocation, regrant and leave passed")
         await page.reload()
-        await page.get_by_text("Disconnect my account", exact=True).click()
-        await page.get_by_role("button", name="Disconnect", exact=True).click()
-        await page.get_by_text("Disconnected", exact=False).wait_for()
+        await my_account.get_by_text("Disconnect HKTVmall…", exact=True).click()
+        await my_account.get_by_role("button", name="Disconnect", exact=True).click()
+        await my_account.get_by_text("Disconnected", exact=True).wait_for()
         assert not saved.exists()
         restarted = build_accounts(settings)
         assert restarted.control("second").read()["state"] == "disconnected"

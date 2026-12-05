@@ -132,6 +132,7 @@ def test_http_serves_without_an_access_log(tmp_path, monkeypatch):
     assert seen["transport"] == "streamable-http"
     assert seen["uvicorn_config"]["access_log"] is False
     assert seen["uvicorn_config"]["log_config"] is None
+    assert seen["uvicorn_config"]["timeout_keep_alive"] == 65
 
 
 def test_stdio_answers_on_stdout_and_logs_only_to_stderr(tmp_path):

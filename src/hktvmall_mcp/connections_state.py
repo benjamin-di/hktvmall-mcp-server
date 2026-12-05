@@ -57,6 +57,10 @@ def valid_people(data):
     )
 
 
+class GenerationAdvanced(Exception):
+    """Raised when ``ConnectionState.resume`` detects an intervening generation advance."""
+
+
 class ConnectionState:
     def __init__(self, folder: Path, account: str, *, require_existing=None):
         self.path = folder / (account + ".json")
@@ -316,10 +320,12 @@ class ConnectionState:
             if data["epoch"] == epoch and data["state"] == "disconnecting":
                 data["state"] = "disconnected"
 
-    def resume(self, epoch=None, state=None, identity=None, *, reconnect=False):
+    def resume(self, epoch=None, state=None, identity=None, *, reconnect=False, expected_generation=None):
         """Advance the epoch; for a browser attempt, move the generation floor past the retained session."""
         with self.edit() as data:
             self.expected(data, epoch, state)
+            if expected_generation is not None and data["generation"] != expected_generation:
+                raise GenerationAdvanced()
             self.bind_data(data, identity)
             previous = data["epoch"]
             if data["state"] == "disconnecting":

@@ -73,7 +73,7 @@ def provider_listeners(pid, http_port, actors_port):
 async def identity_redirect(page, origin):
     for _ in range(20):
         await page.wait_for_timeout(250)
-        if page.url == origin + "/connections/":
+        if page.url == origin + "/":
             return
         button = page.get_by_role("button", name=re.compile(r"^(Authenticate|Sign in|Allow|Authorize)$"))
         try:
@@ -82,7 +82,7 @@ async def identity_redirect(page, origin):
         except BrowserError as failure:
             if "Execution context was destroyed" not in str(failure):
                 raise
-    await page.wait_for_url(origin + "/connections/", timeout=20000)
+    await page.wait_for_url(origin + "/", timeout=20000)
 
 
 class PocketFixture:
@@ -165,7 +165,7 @@ class PocketFixture:
                 "callbackURLs": [self.origin + "/connections/callback"],
                 "isPublic": True,
                 "pkceEnabled": True,
-                "launchURL": self.origin + "/connections/",
+                "launchURL": self.origin + "/",
             },
         )
         return self

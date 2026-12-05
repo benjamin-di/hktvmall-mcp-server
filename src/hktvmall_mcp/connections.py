@@ -7,20 +7,17 @@ connection. A recipient chooses or leaves shared access and independently manage
 
 from __future__ import annotations
 
-import collections
 import html
 import logging
 import os
-import secrets
-import threading
 from urllib.parse import parse_qs, urlsplit
 
-from account_connections.ui import action_form, selection_controls
 from signin_window.client import LoginClient
+from signin_window.connections import badge, disconnect_confirmation
 from signin_window.connections import page as connection_page
 from signin_window.oidc import BrowserAuth, OIDCConfig
 from signin_window.page import NO_RETRY, PageText
-from signin_window.relay import AttemptContext, Link, LinkLimited, Relay
+from signin_window.relay import AttemptContext, LinkLimited, LinkSpec, Relay
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -28,6 +25,7 @@ from starlette.routing import Route
 
 from .accounts import _tag, mask_email
 from .config import ConfigError
+from .connections_state import GenerationAdvanced
 from .errors import HktvError
 from .ui import renderer_options
 
@@ -37,10 +35,14 @@ DEFAULT_NAME = "Your account"  # signin-window's stand-in when the provider send
 INCOMPLETE = "<h1>Sign-in did not complete</h1><p>Return to Connections to start a new sign-in.</p>"
 
 
-def configured_auth(settings, env=None):
+class _PreviousCompleted(Exception):
+    """Raised inside ``on_commit`` when a prior link finished after ``_snapshot_links``."""
+
+
+def configured_auth(settings, env=None, *, on_sign_in=None, on_group_refused=None):
     env = os.environ if env is None else env
     try:
-        claim = env.get("HKTVMALL_CONNECTIONS_ACCOUNT_CLAIM", "person_id")
+        claim = None if settings.subject_mode else env.get("HKTVMALL_CONNECTIONS_ACCOUNT_CLAIM", "person_id")
         return BrowserAuth(
             OIDCConfig(
                 env["HKTVMALL_CONNECTIONS_ISSUER"].rstrip("/"),
@@ -49,116 +51,50 @@ def configured_auth(settings, env=None):
                 settings.state_dir / "browser-sessions",
                 cookie_name="__Host-hktvmall-connections",
                 required_group=env.get("HKTVMALL_CONNECTIONS_GROUP", "mcp-hktvmall"),
-                claim_names=(claim,),
+                claim_names=() if claim is None else (claim,),
             ),
+            on_sign_in=on_sign_in,
+            on_group_refused=on_group_refused,
+            home="/",
             **renderer_options(BrowserAuth),
         ), claim
     except (ValueError, KeyError, OSError):
         raise ConfigError("Configure connection OIDC before enabling browser sign-in") from None
 
 
-class _ReservedRelay(Relay):
-    """Relay with binding pre-teardown slot reservation so 429 never cancels a live window."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._lock = threading.RLock()
-        self._reserved_slots = 0
-
-    def reserve_slot(self, key: str) -> bool:
-        now = self._clock()
-        with self._lock:
-            made = self._made.setdefault(key, collections.deque())
-            while made and now - made[0] > 3600:
-                made.popleft()
-            if len(made) >= self.links_per_hour:
-                return False
-            self._expire(now)
-            if len(self._retired) + self._reserved_slots >= self.max_links:
-                return False
-            self._reserved_slots += 1
-            return True
-
-    def release_slot(self) -> None:
-        with self._lock:
-            if self._reserved_slots > 0:
-                self._reserved_slots -= 1
-
-    def create(
-        self,
-        key: str,
-        *,
-        params: dict | None = None,
-        label: str | None = None,
-        context: AttemptContext | None = None,
-        reserved: bool = False,
-    ) -> Link:
-        if self._authorize is not None and (context is None or not context.owner):
-            raise ValueError("authenticated links require a host-assigned owner")
-        to_retire: list[Link] = []
-        with self._lock:
-            if reserved and self._reserved_slots > 0:
-                self._reserved_slots -= 1
-            now = self._clock()
-            made = self._made.setdefault(key, collections.deque())
-            while made and now - made[0] > 3600:
-                made.popleft()
-            if len(made) >= self.links_per_hour:
-                raise LinkLimited(key)
-            self._expire(now)
-            if not reserved and len(self._retired) + self._reserved_slots >= self.max_links:
-                raise LinkLimited(key)
-            made.append(now)
-            for old in [item for item in self._links.values() if item.key == key]:
-                self._links.pop(old.id, None)
-                old.closed = True
-                old.view_token = None
-                if old.window_id is not None:
-                    self._track_retired_locked(old)
-                    if old.state != "saving":
-                        to_retire.append(old)
-            while len(self._links) >= self.max_links:
-                oldest = self._links.pop(min(self._links.values(), key=lambda item: item.created).id)
-                oldest.closed = True
-                oldest.view_token = None
-                if oldest.window_id is not None:
-                    self._track_retired_locked(oldest)
-                    if oldest.state != "saving":
-                        to_retire.append(oldest)
-            link_id = secrets.token_urlsafe(24)
-            link = Link(
-                link_id,
-                key,
-                now,
-                now + self.link_ttl,
-                f"{self.public_url}/{link_id}",
-                dict(params or {}),
-                key if label is None else label,
-            )
-            link.context = context
-            self._links[link.id] = link
-        for old in to_retire:
-            threading.Thread(target=self._retire, args=(old,), daemon=True).start()
-        return link
-
-
 class Connections:
     def __init__(self, accounts, *, auth=None, claim="person_id", client=None):
         self.accounts, self.settings = accounts, accounts.settings
         if not accounts.people or self.settings.session_key is None:
-            raise ConfigError("My connections needs people mode (HKTVMALL_TRUSTED_ACCOUNT_HEADER) and a session key")
+            raise ConfigError("My connections needs people mode and a session key")
         if auth is None:
-            auth, claim = configured_auth(self.settings)
+            auth, claim = configured_auth(
+                self.settings,
+                on_sign_in=self.on_sign_in if accounts.subject_mode else None,
+                on_group_refused=self.on_group_refused if accounts.subject_mode else None,
+            )
+        elif accounts.subject_mode:
+            claim = None
+            if getattr(auth, "on_sign_in", None) is None:
+                auth.on_sign_in = self.on_sign_in
+            if getattr(auth, "on_group_refused", None) is None:
+                auth.on_group_refused = self.on_group_refused
         self.auth, self.claim = auth, claim
         if auth.config.public_url != self.settings.public_url:
             raise ConfigError("Connection authentication must use the fixed application address")
+        if (
+            accounts.subject_mode
+            and self.settings.trusted_issuers
+            and auth.config.issuer not in self.settings.trusted_issuers
+        ):
+            raise ConfigError("Connection authentication issuer is not in HKTVMALL_TRUSTED_ISSUERS")
         self.prefix = urlsplit(self.settings.public_url).path.rstrip("/")
+        self.home = self.prefix + "/"
         self.path = self.prefix + "/connections/"
         self.client = client or LoginClient(self.settings.login_url, self.settings.login_token)
         self._pending_close: dict[str, list] = {}
         self._known_links: dict[str, dict[str, object]] = {}
-        self._draining_accounts: set[str] = set()
-        self.relay = _ReservedRelay(
+        self.relay = Relay(
             self.client,
             self.settings.public_url + "/connect",
             authorize=self.authorize,
@@ -172,7 +108,7 @@ class Connections:
                 # Every link is bound to the signed-in person who just pressed Connect (authorize refuses anyone
                 # else), so the window opens at once without the intro.
                 auto_start=True,
-                return_url=self.path,
+                return_url=self.home,
                 notice="Use your password or email code — device passkeys aren't available in this remote window.",
                 intro_html="Sign in to your own HKTVmall account.",
                 no_retry=(*NO_RETRY, "verifying", "reconnect_incomplete"),
@@ -189,7 +125,9 @@ class Connections:
         self.app = auth.middleware(
             Starlette(
                 routes=[
-                    Route("/connections/", self.index),
+                    Route("/", self.index),
+                    Route("/connections", self.redirect_home),
+                    Route("/connections/", self.redirect_home),
                     Route("/connections/status", self.status_route),
                     Route("/connections/start", self.start, methods=["POST"]),
                     Route("/connections/disconnect", self.disconnect, methods=["POST"]),
@@ -205,14 +143,42 @@ class Connections:
 
     # -- who is asking ---------------------------------------------------------------------------
 
+    def on_sign_in(self, identity):
+        """Resolve and (re)admit a verified OIDC callback in subject mode."""
+        if not self.accounts.subject_mode or not isinstance(identity, dict):
+            return
+        if identity.get("issuer") != self.auth.config.issuer:
+            return
+        name = identity.get("name")
+        label = None if name == DEFAULT_NAME else name
+        person = self.accounts.resolve_subject(identity, readmit=True, label=label)
+        if label:
+            self.accounts.note_name(person, label)
+
+    def on_group_refused(self, identity):
+        """Disable a known subject on a verified lost-group callback without allocating."""
+        if not self.accounts.subject_mode or not isinstance(identity, dict):
+            return
+        if identity.get("issuer") != self.auth.config.issuer:
+            return
+        self.accounts.group_refused(identity)
+
     def account(self, request):
         """The signed-in person, when their record's owner binding (pinned on their first action) matches."""
         identity = self.auth.identity(request)
         if identity is None:
             return None
         try:
-            person = identity["claims"].get(self.claim)
-            control = self.accounts.person(person)
+            if self.accounts.subject_mode:
+                if identity.get("issuer") != self.auth.config.issuer:
+                    return None
+                person = self.accounts.lookup_subject(identity)
+                if person is None:
+                    return None
+                control = self.accounts.control(person)
+            else:
+                person = identity["claims"].get(self.claim)
+                control = self.accounts.person(person)
             if not control.owner_matches(identity):
                 return None
             if identity.get("name") != DEFAULT_NAME:
@@ -223,46 +189,27 @@ class Connections:
 
     # -- the sign-in window ----------------------------------------------------------------------
 
-    @staticmethod
-    def _link_still_open(link) -> bool:
-        with link.lock:
-            return link.window_id is not None or link.closing or link.state in ("starting", "waiting", "saving")
-
-    @staticmethod
-    def _is_already_completed_idle(link) -> bool:
-        """True only if the link was already terminal and idle (lock uncontended) before this request."""
-        if not link.lock.acquire(blocking=False):
-            return False
-        try:
-            return link.window_id is None and not link.closing and link.state in ("verifying", "connected")
-        finally:
-            link.lock.release()
-
     def _cancel_and_check(self, link) -> tuple[bool, bool]:
+        if link.state != "saving":
+            link.closed = True
         self.relay.cancel(link)
         with link.lock:
             still_open = link.window_id is not None or link.closing or link.state in ("starting", "waiting", "saving")
             completed = link.state in ("verifying", "connected")
             return still_open, completed
 
-    def _snapshot_links(self, person) -> tuple[list, set[str], set[str]]:
-        """Return known/live/retired links, idle+completed IDs, and live relay link IDs in one pass."""
+    def _snapshot_links(self, person) -> tuple[list, set[str]]:
+        """Return known/active/retired links and IDs already idle+completed before this request."""
+        snap = self.relay.snapshot(person)
         seen = {}
         known = self._known_links.get(person)
         if known:
             for link_id, link in list(known.items()):
                 if link.key == person:
                     seen[link_id] = link
-        live_links = self.relay.links(person)
-        active_relay_ids = {link.id for link in live_links if link.key == person and not link.closed}
-        for link in live_links:
-            if link.key == person:
-                seen[link.id] = link
-        with self.relay._lock:
-            for link in self.relay._retired.values():
-                if link.key == person:
-                    seen[link.id] = link
-            live_ids = set(self.relay._links) | set(self.relay._retired)
+        live_ids = {link.id for link in snap.links}
+        for link in snap.links:
+            seen[link.id] = link
         already_completed: set[str] = set()
         for link_id, link in list(seen.items()):
             if link.lock.acquire(blocking=False):
@@ -276,17 +223,13 @@ class Connections:
                     link.lock.release()
                 if known and link_id not in live_ids and not still_open:
                     known.pop(link_id, None)
-        return list(seen.values()), already_completed, active_relay_ids
-
-    def _account_links(self, person) -> list:
-        links, _, _ = self._snapshot_links(person)
-        return links
+        return list(seen.values()), already_completed
 
     async def authorize(self, request, link, operation):
         person = self.account(request)
         if person is None or link.context is None or link.context.owner != person:
             return False
-        if link.closed or person in self._draining_accounts:
+        if link.closed or self.relay.is_draining(person):
             return False
         control = self.accounts.control(person)
         try:
@@ -327,12 +270,11 @@ class Connections:
         control = self.accounts.control(person).read()
         if control["state"] != "active":
             return {"state": control["state"]}
-        matching = [
-            link for link in self.relay.links(person) if link.context and link.context.target == control["epoch"]
-        ]
+        snap = self.relay.snapshot(person)
+        matching = [link for link in snap.active if link.context and link.context.target == control["epoch"]]
         pending = (
             []
-            if person in self._draining_accounts
+            if snap.draining
             else [
                 link
                 for link in matching
@@ -399,18 +341,38 @@ class Connections:
 
     # -- forms -----------------------------------------------------------------------------------
 
-    def changed(self, exc=None):
+    @staticmethod
+    def _initial(text: str) -> str:
+        for ch in text.strip():
+            if ch.isalnum():
+                return ch.upper()
+        return "?"
+
+    def notice_page(self, heading, message, *, badge_text, tone="warn", status_code=409, request=None):
+        body = (
+            f'<article><div class="card-head"><h2>{html.escape(heading)}</h2>'
+            + badge(badge_text, tone)
+            + f'</div><div class="callout {tone}" role="alert"><p>{html.escape(message)}</p></div>'
+            + f'<div class="actions"><a class="button" href="{html.escape(self.home, quote=True)}">'
+            + "Back to HKTVmall</a></div></article>"
+        )
+        return self.page(body, request=request, status_code=status_code)
+
+    def changed(self, exc=None, *, request=None):
         message = {
             "account_changed": "The account choice or sharing access changed in another window. Refresh and try again.",
             "shared_access_removed": "This sharing offer was removed or changed. Choose an available account.",
         }.get(exc.code if exc else None, "This connection changed or could not complete the action.")
-        return self.page(
-            f'<p role="alert">{message}</p>'
-            f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
+        return self.notice_page(
+            "Connection changed",
+            message,
+            badge_text="Refresh needed",
+            tone="warn",
             status_code=409,
+            request=request,
         )
 
-    def form(self, action, label, *, control=None, person=None, kind="button", extra=None, form_id=None):
+    def form(self, action, label, *, control=None, person=None, kind="", extra=None, form_id=None):
         control = control or {}
         hidden = "".join(
             f'<input type="hidden" name="{name}" value="{html.escape(str(value), quote=True)}">'
@@ -422,15 +384,14 @@ class Connections:
             f'<input type="hidden" name="{name}" value="{html.escape(str(value), quote=True)}">'
             for name, value in (extra or {}).items()
         )
-        if action == "disconnect":
+        if action == "disconnect" and not kind:
             kind = "danger"
-        elif label in ("Reconnect", "Start new sign-in"):
-            kind = "secondary"
+        button_class = f' class="{html.escape(kind, quote=True)}"' if kind else ""
         return (
             f'<form method="post" action="{self.path}{action}"'
             + (f' id="{html.escape(form_id, quote=True)}"' if form_id else "")
             + f">{hidden}"
-            + f'<button class="{kind}">{html.escape(label)}</button></form>'
+            + f"<button{button_class}>{html.escape(label)}</button></form>"
         )
 
     @staticmethod
@@ -457,34 +418,40 @@ class Connections:
 
     # -- pages -----------------------------------------------------------------------------------
 
-    def page(self, body, *, headers=None, status_code=200, refresh=False):
+    def page(self, body, *, request=None, intro="", headers=None, status_code=200, refresh=False):
+        suite = self.auth.suite(request) if request is not None else None
         return HTMLResponse(
             connection_page(
-                "HKTVmall accounts",
+                "HKTVmall",
                 body,
+                intro=intro,
                 refresh=refresh,
                 login_url=self.path + "login",
+                suite=suite,
                 **renderer_options(connection_page),
             ),
             headers={"Cache-Control": "no-store", **(headers or {})},
             status_code=status_code,
         )
 
+    async def redirect_home(self, _request):
+        return RedirectResponse(self.home, status_code=308, headers={"Cache-Control": "no-store"})
+
     async def index(self, request):
-        if self.auth.identity(request) is None:
+        identity = self.auth.identity(request)
+        if identity is None:
             return RedirectResponse(self.path + "login", status_code=303)
         person = self.account(request)
         if person is None:
             return self.page(
-                '<p role="alert">This sign-in cannot manage this HKTVmall connection. '
-                "Sign in with another account, or ask your administrator to check access.</p>"
-                + self.form("logout", "Sign out of Connections", kind="quiet")
+                '<article><div class="card-head"><h2>Cannot manage this connection</h2>'
+                + badge("Access refused", "bad")
+                + '</div><div class="callout bad" role="alert"><p>'
+                "This sign-in cannot manage this HKTVmall connection. "
+                "Sign in with another account, or ask your administrator to check access.</p></div>"
+                '<div class="actions">' + self.form("logout", "Sign out", kind="secondary") + "</div></article>",
             )
-        body = (
-            '<p class="muted">Signed in to Connections as '
-            + html.escape(self.auth.identity(request)["name"])
-            + "</p><p>Choose which basket your assistant uses. Switching never moves or changes basket items.</p>"
-        )
+        body = ""
         view, own = {}, {}
         try:
             view = self.view(person)
@@ -510,59 +477,159 @@ class Connections:
             body += self.unavailable("Sharing management")
         refresh = any(v.get("state") in ("connecting", "saving", "verifying", "disconnecting") for v in (view, own))
         body += (
-            '<p class="muted">Connecting HKTVmall does not give an assistant permission to use it. '
-            "Signing out of Connections keeps your saved connections.</p>"
-            + self.form("logout", "Sign out of Connections", kind="quiet")
+            '<div class="callout info"><p>'
+            "Connecting HKTVmall does not give an assistant permission to use it. "
+            "Signing out keeps your saved connections.</p></div>"
+            '<div class="actions"><span class="muted">Signed in as '
+            + html.escape(identity["name"])
+            + "</span>"
+            + self.form("logout", "Sign out", kind="quiet")
+            + "</div>"
         )
-        return self.page(body, refresh=refresh)
+        return self.page(
+            body,
+            request=request,
+            intro="Choose which basket your assistant uses. Switching never moves or changes basket items.",
+            refresh=refresh,
+        )
 
     @staticmethod
     def unavailable(section):
         return (
-            f'<p role="alert">{section} cannot be shown: a connection record needs the administrator’s attention. '
-            "Other available account controls can still be used.</p>"
+            '<div class="callout bad" role="alert"><p>'
+            f"{html.escape(section)} cannot be shown: a connection record needs the administrator’s attention. "
+            "Other available account controls can still be used.</p></div>"
         )
 
     def selection_body(self, person, view):
-        if view["state"] == "selection_needed":
-            text = "No account selected. Choose an account below to continue."
+        state = view["state"]
+        actions = []
+        if state == "selection_needed":
+            pill = badge("Choose an account", "warn")
+            headline = "No account selected"
+            detail = "Choose your own account or a shared account below to continue."
         elif view["role"] == "member":
-            name = self.accounts.name(view["owner"])
-            text = {
-                "access_removed": f"Access to {name}'s account was removed or changed. Choose an available account.",
-                "connected": f"Using {name}'s HKTVmall account.",
-                "connecting": f"{name} is reconnecting HKTVmall. Your assistant is waiting for this account.",
-                "saving": f"{name} is saving their HKTVmall connection. Your assistant is waiting for this account.",
-                "verifying": f"Verifying cart access for {name}'s HKTVmall account.",
-                "check_needed": f"Cart access for {name}'s HKTVmall account could not be verified.",
-            }.get(view["state"], f"{name} needs to reconnect HKTVmall. Ask them to open Connections and reconnect.")
+            owner = view["owner"]
+            name = self.accounts.name(owner)
+            escaped = html.escape(name)
+            headline = f"{escaped}’s HKTVmall account"
+            owner_control = None
+            grant = None
+            if state != "access_removed":
+                try:
+                    owner_control = self.accounts.control(owner).read()
+                    grant = owner_control["shares"].get(person)
+                except HktvError:
+                    owner_control = None
+            history_note = ", read order history" if grant and grant.get("order_history") else ""
+            pill_info, detail = {
+                "access_removed": (
+                    ("Access removed", "bad"),
+                    f"Access to {escaped}’s account was removed or changed. Choose an available account below.",
+                ),
+                "connected": (
+                    ("In use", "ok"),
+                    f"Shared with you · read and change the basket{history_note}.",
+                ),
+                "connecting": (
+                    ("Connecting…", "info"),
+                    f"{escaped} is reconnecting HKTVmall. Your assistant is waiting for this account.",
+                ),
+                "saving": (
+                    ("Saving…", "info"),
+                    f"{escaped} is saving their HKTVmall connection. Your assistant is waiting for this account.",
+                ),
+                "verifying": (
+                    ("Checking…", "info"),
+                    f"Verifying cart access for {escaped}’s HKTVmall account.",
+                ),
+                "check_needed": (
+                    ("Check needed", "warn"),
+                    f"Cart access for {escaped}’s HKTVmall account could not be verified.",
+                ),
+            }.get(
+                state,
+                (
+                    ("Sign-in needed", "warn"),
+                    f"{escaped} needs to reconnect HKTVmall. Ask them to open Connections and reconnect.",
+                ),
+            )
+            pill = badge(*pill_info)
+            if self.accounts.owns(person):
+                actions.append(self.choice_form(person, person, None, "Use my own account", kind=""))
+            if owner_control is not None and grant is not None:
+                actions.append(
+                    self.form(
+                        "leave",
+                        "Leave shared account",
+                        control=owner_control,
+                        person=owner,
+                        kind="secondary",
+                        extra={"grant": grant["revision"]},
+                    )
+                )
         elif view["role"] == "none":
-            text = "No HKTVmall account connected yet. Connect your own or choose a shared account below."
+            pill = badge("Not connected", "warn")
+            headline = "No HKTVmall account connected yet"
+            detail = "Connect your own HKTVmall account or choose a shared account below."
         else:
-            text = {
-                "connected": "Using my HKTVmall account.",
-                "connecting": "Sign-in in progress for your selected HKTVmall account.",
-                "saving": "Saving connection for your selected HKTVmall account.",
-                "verifying": "Verifying cart access for your selected HKTVmall account.",
-                "check_needed": "Your HKTVmall account is selected, but cart access could not be verified.",
-            }.get(view["state"], "Your HKTVmall account is selected. Reconnect to continue.")
+            account = view.get("account")
+            headline = "My HKTVmall account" + (f" · {html.escape(account)}" if account else "")
+            layout = view.get("layout", "")
+            view_note = " (mobile view)" if layout == "phone" else " (desktop view)" if layout == "desktop" else ""
+            pill_info, detail = {
+                "connected": (("Connected", "ok"), "Your assistant uses your basket and order history."),
+                "connecting": (
+                    ("Connecting…", "info"),
+                    f"Sign-in in progress{view_note} for your selected HKTVmall account.",
+                ),
+                "saving": (
+                    ("Saving…", "info"),
+                    "Saving connection for your selected HKTVmall account.",
+                ),
+                "verifying": (
+                    ("Checking…", "info"),
+                    "Verifying cart access for your selected HKTVmall account.",
+                ),
+                "check_needed": (
+                    ("Check needed", "warn"),
+                    "Your HKTVmall account is selected, but cart access could not be verified.",
+                ),
+                "reconnect_incomplete": (
+                    ("Sign-in needed", "warn"),
+                    "Sign-in did not complete. Reconnect below to continue.",
+                ),
+                "disconnecting": (
+                    ("Disconnecting…", "warn"),
+                    "Access stopped. Finish disconnecting below.",
+                ),
+                "disconnected": (
+                    ("Disconnected", "neutral"),
+                    "Your HKTVmall account is disconnected. Reconnect below to use it again.",
+                ),
+            }.get(
+                state,
+                (("Sign-in needed", "warn"), "Your HKTVmall account is selected. Reconnect below to continue."),
+            )
+            pill = badge(*pill_info)
+        action_html = '<div class="actions">' + "".join(actions) + "</div>" if actions else ""
         return (
-            '<section class="card panel active" aria-labelledby="selected-heading"><h2 id="selected-heading">'
-            "Your assistant’s account</h2>" + selection_controls(text, ()) + "</section>"
+            '<section class="panel hero" aria-labelledby="selected-heading">'
+            f'<div class="card-head"><h2 id="selected-heading">Your assistant’s basket</h2>{pill}</div>'
+            f"<p><b>{headline}</b></p>"
+            f'<p class="muted">{detail}</p>'
+            f"{action_html}</section>"
         )
 
-    def choice_form(self, person, owner, grant, label):
+    def choice_form(self, person, owner, grant, label, *, kind="secondary"):
         control = self.accounts.control(person).read()
-        return action_form(
-            self.path + "select",
-            {
-                "epoch": control["epoch"],
-                "state": control["state"],
-                "person": owner,
-                "selection_revision": control["selection_revision"],
-                "grant": grant or "own",
-            },
+        return self.form(
+            "select",
             label,
+            control=control,
+            person=owner,
+            kind=kind,
+            extra={"selection_revision": control["selection_revision"], "grant": grant or "own"},
         )
 
     def owner_body(self, person, view):
@@ -571,111 +638,178 @@ class Connections:
         selected = control["selection"] == {"account": person, "grant": None}
         layout = view.get("layout", "")
         view_note = " (mobile view)" if layout == "phone" else " (desktop view)" if layout == "desktop" else ""
-        label = {
-            "connected": "Connected",
-            "sign_in_needed": "Sign-in needed",
-            "check_needed": "We could not verify cart access — check again later or try reconnecting",
-            "connecting": f"Sign-in in progress{view_note}",
-            "saving": "Saving connection",
-            "verifying": "Verifying cart access",
-            "reconnect_incomplete": "Sign-in did not complete — try reconnecting",
-            "disconnecting": "Access stopped — finish disconnecting",
-            "disconnected": "Disconnected",
+        pill_text, pill_tone = {
+            "connected": ("Connected", "ok"),
+            "sign_in_needed": ("Sign-in needed", "warn") if view["role"] == "owner" else ("Not connected", "neutral"),
+            "check_needed": ("Check needed", "warn"),
+            "connecting": ("Connecting…", "info"),
+            "saving": ("Saving…", "info"),
+            "verifying": ("Checking…", "info"),
+            "reconnect_incomplete": ("Sign-in needed", "warn"),
+            "disconnecting": ("Disconnecting…", "warn"),
+            "disconnected": ("Disconnected", "neutral"),
         }[state]
-        body = '<section class="card panel"><h2>My account</h2><p>' + label
-        if view.get("account"):
-            body += " · " + html.escape(view["account"])
+        parts = [
+            '<article aria-labelledby="my-account-heading">',
+            f'<div class="card-head"><h2 id="my-account-heading">My account</h2>{badge(pill_text, pill_tone)}</div>',
+        ]
         if view["role"] == "owner":
-            body += " · " + ("Selected" if selected else "Not currently in use")
-        body += "</p>"
+            facts = []
+            if view.get("account"):
+                facts.append(f"<dt>Account</dt><dd>{html.escape(view['account'])}</dd>")
+            facts.append(
+                "<dt>Basket</dt><dd>" + ("In use by your assistant" if selected else "Not currently in use") + "</dd>"
+            )
+            if state == "connecting" and layout in ("phone", "desktop"):
+                facts.append("<dt>Window</dt><dd>" + ("Mobile view" if layout == "phone" else "Desktop view") + "</dd>")
+            parts.append('<dl class="facts">' + "".join(facts) + "</dl>")
+            if state == "check_needed":
+                parts.append(
+                    '<div class="callout warn"><p>'
+                    "We could not verify cart access — check again later or try reconnecting.</p></div>"
+                )
+            elif state == "reconnect_incomplete":
+                parts.append('<div class="callout warn"><p>Sign-in did not complete — try reconnecting.</p></div>')
+            elif state == "verifying":
+                parts.append('<p class="muted">Verifying cart access. This page updates automatically.</p>')
+            elif state == "saving":
+                parts.append('<p class="muted">Saving connection. You can close this page while it finishes.</p>')
+            elif state == "connecting":
+                parts.append(f'<p class="muted">Sign-in in progress{view_note}.</p>')
+            elif state == "disconnecting":
+                parts.append('<div class="callout warn"><p>Access stopped — finish disconnecting.</p></div>')
+        else:
+            if state == "connecting":
+                parts.append(f'<p class="muted">Sign-in in progress{view_note}.</p>')
+            elif state == "saving":
+                parts.append('<p class="muted">Saving connection. You can close this page while it finishes.</p>')
+            else:
+                parts.append(
+                    '<p class="muted">Connect your own HKTVmall account to give your assistant its own basket.</p>'
+                )
+
+        actions = []
         if view["role"] == "owner" and not selected:
-            body += self.choice_form(person, person, None, "Use my account")
+            use_kind = "" if state == "connected" else "secondary"
+            actions.append(self.choice_form(person, person, None, "Use my account", kind=use_kind))
         if state == "disconnecting":
-            body += self.form("disconnect", "Finish disconnecting", control=control)
+            actions.append(self.form("disconnect", "Finish disconnecting", control=control, kind="danger"))
         elif state == "saving":
-            body += "<p>You can close this page while the connection is saved.</p>"
+            pass
         elif state == "connecting":
-            body += f'<p><a class="button" href="{html.escape(view["url"], quote=True)}">Continue sign-in</a></p>'
-            body += self.form(
-                "start",
-                "Start new sign-in",
-                control=control,
-                extra={"replace": view["url"].rsplit("/", 1)[-1]},
+            actions.append(f'<a class="button" href="{html.escape(view["url"], quote=True)}">Continue sign-in</a>')
+            actions.append(
+                self.form(
+                    "start",
+                    "Start new sign-in",
+                    control=control,
+                    kind="secondary",
+                    extra={"replace": view["url"].rsplit("/", 1)[-1]},
+                )
             )
         else:
-            label = "Reconnect" if view["role"] == "owner" else "Connect HKTVmall"
-            body += self.form("start", label, control=control)
-            if view["role"] == "owner" and state != "disconnected":
-                members = len(control["shared_with"])
-                effect = (
-                    f"This also stops shared access for {members} {'person' if members == 1 else 'people'} "
-                    "until you reconnect. "
-                    if members
-                    else ""
+            if view["role"] == "owner":
+                btn_label = "Reconnect"
+                btn_kind = "secondary" if state == "connected" or not selected else ""
+            else:
+                btn_label = "Connect HKTVmall"
+                btn_kind = ""
+            actions.append(self.form("start", btn_label, control=control, kind=btn_kind))
+        if actions:
+            parts.append('<div class="actions">' + "".join(actions) + "</div>")
+
+        if view["role"] == "owner" and state not in ("disconnecting", "saving", "connecting", "disconnected"):
+            members = len(control["shared_with"])
+            effect = (
+                f"This also stops shared access for {members} {'person' if members == 1 else 'people'} "
+                "until you reconnect. "
+                if members
+                else ""
+            ) + (
+                "Your selected shared account, if any, is unaffected. "
+                "Your saved sign-in is removed from this application. "
+                "Your order history and browser profile are kept. "
+                "It does not sign you out on other devices."
+            )
+            parts.append(
+                disconnect_confirmation(
+                    self.form("disconnect", "Disconnect", control=control, kind="danger"),
+                    "HKTVmall",
+                    effect,
                 )
-                body += (
-                    "<details class=manage><summary>Disconnect my account</summary><p>"
-                    + effect
-                    + "Your selected shared account, if any, is unaffected. "
-                    "Your saved sign-in is removed from this application. "
-                    "Your order history and browser profile are kept. "
-                    "It does not sign you out on other devices.</p>"
-                    + self.form("disconnect", "Disconnect", control=control, kind="quiet")
-                    + "</details>"
-                )
-        body += "</section>"
-        return body
+            )
+        parts.append("</article>")
+        return "".join(parts)
 
     @staticmethod
     def sharing_help():
         return (
-            "<h2>Sharing</h2><p>After connecting your account, use <strong>Shared with</strong> on this page. "
-            "To use someone else's account, ask them to share it with you, then choose it below. "
-            "You do not need to connect an account of your own first.</p>"
+            '<article aria-labelledby="sharing-heading"><h2 id="sharing-heading">Sharing</h2>'
+            '<p class="muted">After connecting your account, use <b>People with access</b> on this page. '
+            "To use someone else’s account, ask them to share it with you, then choose it under "
+            "<b>Shared with me</b>. You do not need to connect an account of your own first.</p></article>"
         )
 
     def sharing_body(self, person, control):
-        body = (
-            '<section class="card panel"><h2>Shared with</h2><p>Share shopping access to your own account. '
+        shared_count = len(control.get("shared_with", []))
+        count_badge = badge(f"{shared_count} shared", "ok") if shared_count else ""
+        parts = [
+            '<article aria-labelledby="sharing-heading">',
+            f'<div class="card-head"><h2 id="sharing-heading">People with access</h2>{count_badge}</div>',
+            '<p class="muted">Share shopping access to your own account. '
             "People you share with can read and change this basket through their assistant. "
             "Order history is optional. They cannot see your password, reconnect or disconnect it. "
-            "They choose when to use it; sharing never switches their account.</p>"
-        )
+            "They choose when to use it; sharing never switches their account.</p>",
+        ]
         candidates = self.candidates(person)
         if not candidates:
-            return body + (
-                '<p class="muted">Nobody else has used HKTVmall here yet. People appear once they have used '
-                "HKTVmall through their assistant or opened this page. To add someone, the administrator adds "
-                "them to the HKTVmall group; then send them this page.</p></section>"
+            parts.append(
+                '<div class="callout info"><p>Nobody else has used HKTVmall here yet. People appear once they have '
+                "used HKTVmall through their assistant or opened this page. To add someone, the administrator adds "
+                "them to the HKTVmall group; then send them this page.</p></div></article>"
             )
+            return "".join(parts)
         items = []
         for entry in candidates:
             member = entry["person"]
-            name = html.escape(entry["name"])
-            if entry["name"] != member and sum(other["name"] == entry["name"] for other in candidates) > 1:
-                name += f' <span class="muted">({html.escape(member)})</span>'
+            raw_name = entry["name"]
+            name = html.escape(raw_name)
+            disambig = ""
+            if raw_name != member and sum(other["name"] == raw_name for other in candidates) > 1:
+                disambig = f' <span class="muted">({html.escape(member)})</span>'
             grant = control["shares"].get(member)
             check_id, form_id = "history-" + member, "share-" + member
             checkbox = (
                 f'<label for="{check_id}"><input id="{check_id}" form="{html.escape(form_id, quote=True)}" '
                 'type="checkbox" name="history" value="1"'
                 + (" checked" if grant and grant["order_history"] else "")
-                + "> Also allow reading order history</label>"
+                + "> Order history</label>"
             )
-            # The shell styles forms inline-block and labels block. Name, checkbox and buttons therefore each
-            # get their own line; the checkbox joins the share form through form= so both buttons share a row.
-            status = "Shared" + (" with order history" if grant["order_history"] else "") if grant else "Not shared"
+            if grant:
+                scope = (
+                    "Can read and change the basket, and read order history"
+                    if grant["order_history"]
+                    else "Can read and change the basket"
+                )
+                status_badge = badge("Shared", "ok")
+            else:
+                scope = "Not shared"
+                status_badge = badge("Not shared", "neutral")
+            initial = html.escape(self._initial(raw_name))
             item = (
-                '<li class="share"><p><strong>' + ("✓ " if grant else "") + name + "</strong>"
-                f' <span class="muted">· {status}</span></p>' + checkbox
-            )
-            item += self.form(
-                "share",
-                "Update access" if grant else "Share",
-                control=control,
-                person=member,
-                extra={"grant": grant["revision"] if grant else "new"},
-                form_id=form_id,
+                f'<li><div class="who"><span class="avatar" aria-hidden="true">{initial}</span>'
+                f"<span><b>{name}{disambig}</b><small>{scope}</small></span></div>"
+                + status_badge
+                + checkbox
+                + self.form(
+                    "share",
+                    "Update access" if grant else "Share",
+                    control=control,
+                    person=member,
+                    kind="secondary",
+                    extra={"grant": grant["revision"] if grant else "new"},
+                    form_id=form_id,
+                )
             )
             if grant:
                 item += self.form(
@@ -687,42 +821,57 @@ class Connections:
                     extra={"grant": grant["revision"]},
                 )
             items.append(item + "</li>")
-        return body + "<ul>" + "".join(items) + "</ul></section>"
+        parts.append('<ul class="rows">' + "".join(items) + "</ul></article>")
+        return "".join(parts)
 
     def offers_body(self, person):
-        body = "<h2>Shared accounts available to me</h2>"
         offers, unavailable = self.accounts.offers(person)
+        count_badge = badge(f"{len(offers)} available", "info") if offers else ""
+        parts = [
+            '<article aria-labelledby="shared-with-me-heading">',
+            f'<div class="card-head"><h2 id="shared-with-me-heading">Shared with me</h2>{count_badge}</div>',
+        ]
         if unavailable:
-            body += self.unavailable("Some shared accounts")
+            parts.append(self.unavailable("Some shared accounts"))
         if not offers:
-            return body + (
-                '<p class="muted">No shared accounts available. Ask the account owner to share with you.</p>'
-                if not unavailable
-                else ""
-            )
+            if not unavailable:
+                parts.append(
+                    '<p class="muted">No shared accounts available. Ask the account owner to share with you.</p>'
+                )
+            parts.append("</article>")
+            return "".join(parts)
         selected = self.accounts.control(person).read()["selection"]
+        items = []
         for offer in offers:
             owner, grant = offer["owner"], offer["revision"]
-            name = html.escape(self.accounts.name(owner))
-            body += f'<section class="card panel"><h3>{name} <span class="muted">({html.escape(owner)})</span></h3>'
-            body += "<p>Your assistant can read and change this basket"
-            body += (
-                " and read its order history.</p>" if offer["order_history"] else ". Order history is not shared.</p>"
+            raw_name = self.accounts.name(owner)
+            name = html.escape(raw_name)
+            scope = (
+                "Can read and change this basket and read its order history"
+                if offer["order_history"]
+                else "Can read and change this basket · order history not shared"
+            )
+            owner_tag = f" ({html.escape(owner)})" if raw_name != owner else ""
+            initial = html.escape(self._initial(raw_name))
+            row = (
+                f'<li><div class="who"><span class="avatar" aria-hidden="true">{initial}</span>'
+                f"<span><b>{name}</b><small>{scope}{owner_tag}</small></span></div>"
             )
             if selected == {"account": owner, "grant": grant}:
-                body += "<p>Selected. Your own connection stays available.</p>"
+                row += badge("In use", "ok")
             else:
-                body += self.choice_form(person, owner, grant, f"Use {self.accounts.name(owner)}'s account")
-            body += self.form(
-                "leave",
-                "Leave shared account" if selected and selected["account"] == owner else "Decline access",
-                control=self.accounts.control(owner).read(),
-                person=owner,
-                kind="quiet",
-                extra={"grant": grant},
-            )
-            body += "</section>"
-        return body
+                row += self.choice_form(person, owner, grant, f"Use {raw_name}’s account", kind="secondary")
+                row += self.form(
+                    "leave",
+                    "Leave shared account" if selected and selected["account"] == owner else "Decline access",
+                    control=self.accounts.control(owner).read(),
+                    person=owner,
+                    kind="quiet",
+                    extra={"grant": grant},
+                )
+            items.append(row + "</li>")
+        parts.append('<ul class="rows">' + "".join(items) + "</ul></article>")
+        return "".join(parts)
 
     async def status_route(self, request):
         person = self.account(request)
@@ -755,19 +904,23 @@ class Connections:
                         pending_completed = True
                 if still_open:
                     self._pending_close[person] = still_open
-                    return self.page(
-                        '<p role="alert">The previous sign-in window is still closing. '
-                        "Wait a moment and try again.</p>"
-                        f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
+                    return self.notice_page(
+                        "Sign-in window still closing",
+                        "The previous sign-in window is still closing. Wait a moment and try again.",
+                        badge_text="Closing…",
+                        tone="warn",
                         status_code=409,
+                        request=request,
                     )
                 self._pending_close.pop(person, None)
                 if pending_completed:
-                    return self.page(
-                        '<p role="alert">Your previous sign-in just completed. '
-                        "Return to HKTVmall accounts to see its status.</p>"
-                        f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
+                    return self.notice_page(
+                        "Sign-in completed",
+                        "Your previous sign-in just completed. Return to HKTVmall to see its status.",
+                        badge_text="Completed",
+                        tone="info",
                         status_code=409,
+                        request=request,
                     )
                 identity = self.auth.identity(request)
                 current = control.read()
@@ -776,111 +929,104 @@ class Connections:
                     raise HktvError("connection_disconnected")
                 if not control.owner_matches(identity):
                     raise HktvError("not_connected")
-                if not await run_in_threadpool(self.relay.reserve_slot, person):
-                    raise LinkLimited(person)
-                slot_reserved = True
-                link = None
-                committed = False
-                draining_entered = False
-                try:
-                    if replace_id is not None:
-                        with self.relay._lock:
-                            pre_target = self.relay._links.get(replace_id)
-                        if (
-                            pre_target is None
-                            or pre_target.key != person
-                            or pre_target.closed
-                            or pre_target.state not in ("ready", "starting", "waiting")
-                        ):
-                            return self.page(
-                                '<p role="alert">This sign-in attempt is no longer active. '
-                                "Return to HKTVmall accounts to see its status.</p>"
-                                f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
-                                status_code=409,
-                            )
-                    self._draining_accounts.add(person)
-                    draining_entered = True
-                    previous, already_completed, active_relay_ids = await run_in_threadpool(
-                        self._snapshot_links, person
+                expected_generation = current["generation"] if current["state"] == "active" else None
+                with await run_in_threadpool(self.relay.reserve, person) as reservation:
+                    extra_links, pre_completed = await run_in_threadpool(self._snapshot_links, person)
+
+                    def commit(new_link):
+                        for item in extra_links:
+                            if item.id in pre_completed:
+                                continue
+                            with item.lock:
+                                if item.state in ("verifying", "connected"):
+                                    raise _PreviousCompleted()
+                        epoch = control.resume(
+                            expected,
+                            state,
+                            identity,
+                            reconnect=True,
+                            expected_generation=expected_generation,
+                        )
+                        new_link.params["epoch"] = epoch
+                        new_link.context = AttemptContext(owner=person, target=epoch)
+                        self.accounts.forget(person)
+                        self._known_links.setdefault(person, {})[new_link.id] = new_link
+
+                    result = await run_in_threadpool(
+                        lambda: self.relay.replace(
+                            person,
+                            LinkSpec(
+                                params={"key": person, "epoch": ""}, context=AttemptContext(owner=person, target="")
+                            ),
+                            replace_id=replace_id,
+                            completed_states=("verifying", "connected"),
+                            on_commit=commit,
+                            reservation=reservation,
+                            extra_links=extra_links,
+                        )
                     )
-                    if replace_id is not None:
-                        target_link = next((old for old in previous if old.id == replace_id), None)
-                        if (
-                            target_link is None
-                            or target_link.id not in active_relay_ids
-                            or target_link.closed
-                            or target_link.id in already_completed
-                            or target_link.state not in ("ready", "starting", "waiting")
-                        ):
-                            return self.page(
-                                '<p role="alert">This sign-in attempt is no longer active. '
-                                "Return to HKTVmall accounts to see its status.</p>"
-                                f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
-                                status_code=409,
-                            )
-                        already_completed.discard(replace_id)
-                    if any(old.state == "saving" for old in previous):
-                        return self.page(
-                            '<p role="alert">A previous sign-in is still finishing. '
-                            "Wait a moment and try again.</p>"
-                            f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
-                            status_code=409,
-                        )
-                    for old in previous:
-                        old.closed = True
-                    # Cancel every replaced link unconditionally (including retryable cancelled links) BEFORE
-                    # allocating a new relay link so a busy/completing/stuck teardown consumes 0 hourly attempts.
-                    completed = False
-                    for old in previous:
-                        open_now, done_now = await run_in_threadpool(self._cancel_and_check, old)
-                        if open_now:
-                            still_open.append(old)
-                        if done_now and old.id not in already_completed:
-                            completed = True
-                    if still_open:
-                        self._pending_close[person] = still_open
-                        return self.page(
-                            '<p role="alert">The previous sign-in window is still closing. '
-                            "Wait a moment and try again.</p>"
-                            f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
-                            status_code=409,
-                        )
-                    if completed:
-                        return self.page(
-                            '<p role="alert">Your previous sign-in just completed. '
-                            "Return to HKTVmall accounts to see its status.</p>"
-                            f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
-                            status_code=409,
-                        )
-                    slot_reserved = False
-                    link = self.relay.create(
-                        person,
-                        params={"key": person, "epoch": ""},
-                        context=AttemptContext(owner=person, target=""),
-                        reserved=True,
+                if result.outcome == "stale_target":
+                    return self.notice_page(
+                        "Sign-in attempt ended",
+                        "This sign-in attempt is no longer active. Return to HKTVmall to see its status.",
+                        badge_text="Expired",
+                        tone="warn",
+                        status_code=409,
+                        request=request,
                     )
-                    self._known_links.setdefault(person, {})[link.id] = link
-                    epoch = control.resume(expected, state, identity, reconnect=True)
-                    link.params["epoch"] = epoch
-                    link.context = AttemptContext(owner=person, target=epoch)
-                    self.accounts.forget(person)
-                    committed = True
-                finally:
-                    if slot_reserved:
-                        self.relay.release_slot()
-                    if link is not None and not committed:
-                        link.closed = True
-                        if person in self._known_links:
-                            self._known_links[person].pop(link.id, None)
-                    if draining_entered:
-                        self._draining_accounts.discard(person)
+                if result.outcome == "saving":
+                    if result.still_open:
+                        self._pending_close[person] = list(result.still_open)
+                    return self.notice_page(
+                        "Sign-in still finishing",
+                        "A previous sign-in is still finishing. Wait a moment and try again.",
+                        badge_text="Saving…",
+                        tone="info",
+                        status_code=409,
+                        request=request,
+                    )
+                if result.outcome == "closing":
+                    self._pending_close[person] = list(result.still_open)
+                    return self.notice_page(
+                        "Sign-in window still closing",
+                        "The previous sign-in window is still closing. Wait a moment and try again.",
+                        badge_text="Closing…",
+                        tone="warn",
+                        status_code=409,
+                        request=request,
+                    )
+                if result.outcome == "completed":
+                    return self.notice_page(
+                        "Sign-in completed",
+                        "Your previous sign-in just completed. Return to HKTVmall to see its status.",
+                        badge_text="Completed",
+                        tone="info",
+                        status_code=409,
+                        request=request,
+                    )
+                link = result.link
+                if person in self._known_links:
+                    for drained in result.drained:
+                        self._known_links[person].pop(drained.id, None)
+        except (GenerationAdvanced, _PreviousCompleted):
+            return self.notice_page(
+                "Sign-in completed",
+                "Your previous sign-in just completed. Return to HKTVmall to see its status.",
+                badge_text="Completed",
+                tone="info",
+                status_code=409,
+                request=request,
+            )
         except HktvError:
-            return self.changed()
+            return self.changed(request=request)
         except LinkLimited:
-            return self.page(
-                '<p role="alert">Too many sign-in attempts in the last hour. Try again later.</p>'
-                f'<p><a href="{html.escape(self.path, quote=True)}">Back to HKTVmall accounts</a></p>',
+            return self.notice_page(
+                "Too many sign-in attempts",
+                "Too many sign-in attempts in the last hour. Try again later.",
+                badge_text="Rate limited",
+                tone="bad",
                 status_code=429,
+                request=request,
             )
         return RedirectResponse(link.url, status_code=303)
 
@@ -892,44 +1038,37 @@ class Connections:
         try:
             expected, state = await self.intent(request)
             if not self.accounts.owns(person) and control.read()["state"] != "disconnecting":
-                return self.changed()  # nothing of their own to disconnect (a member cannot stop the owner's)
+                # Nothing of their own to disconnect (a member cannot stop the owner's).
+                return self.changed(request=request)
             epoch = control.suspend(expected, state, self.auth.identity(request))
             async with control.lifecycle():
                 current = control.read()
                 if current["epoch"] != epoch or current["state"] != "disconnecting":
-                    return self.changed()
-                still_open = []
-                account_links = await run_in_threadpool(self._account_links, person)
-                for link in (*self._pending_close.get(person, ()), *account_links):
-                    open_now, _ = await run_in_threadpool(self._cancel_and_check, link)
-                    if open_now:
-                        still_open.append(link)
-                if still_open:
-                    self._pending_close[person] = still_open
+                    return self.changed(request=request)
+                extra_links = (*self._pending_close.get(person, ()), *self._known_links.get(person, {}).values())
+                drain = await run_in_threadpool(
+                    lambda: self.relay.drain_and_purge(
+                        person,
+                        before_purge=lambda: self.accounts.disconnect_owned(person, epoch),
+                        extra_links=extra_links,
+                    )
+                )
+                if drain.still_open:
+                    self._pending_close[person] = list(drain.still_open)
                 else:
                     self._pending_close.pop(person, None)
-                await run_in_threadpool(self.accounts.disconnect_owned, person, epoch)
-                open_ids = {item.id for item in still_open}
+                open_ids = {item.id for item in drain.still_open}
                 if person in self._known_links:
                     for link_id in list(self._known_links[person]):
                         if link_id not in open_ids:
                             self._known_links[person].pop(link_id, None)
                     if not self._known_links[person]:
                         self._known_links.pop(person, None)
-                with self.relay._lock:
-                    for active_id, active_link in list(self.relay._links.items()):
-                        if active_link.key == person and active_id not in open_ids:
-                            active_link.closed = True
-                            self.relay._links.pop(active_id, None)
-                    for retired_id, retired_link in list(self.relay._retired.items()):
-                        if retired_link.key == person and retired_id not in open_ids:
-                            retired_link.closed = True
-                            self.relay._retired.pop(retired_id, None)
         except HktvError:
-            return self.changed()
+            return self.changed(request=request)
         except Exception as e:
             log.warning("person %s: disconnect incomplete (%s); the barrier stays", _tag(person), type(e).__name__)
-        return RedirectResponse(self.path, status_code=303)
+        return RedirectResponse(self.home, status_code=303)
 
     async def share(self, request):
         person = self.account(request)
@@ -940,14 +1079,14 @@ class Connections:
                 request, person=True, extra=("grant",), optional=("history",)
             )
             if history not in (None, "1"):
-                return self.changed()
+                return self.changed(request=request)
             self.accounts.control(person).bind(self.auth.identity(request))
             await run_in_threadpool(
                 self.accounts.share, person, member, epoch, state, history=history == "1", grant=grant
             )
         except HktvError as exc:
-            return self.changed(exc)
-        return RedirectResponse(self.path, status_code=303)
+            return self.changed(exc, request=request)
+        return RedirectResponse(self.home, status_code=303)
 
     async def unshare(self, request):
         person = self.account(request)
@@ -958,8 +1097,8 @@ class Connections:
             self.accounts.control(person).bind(self.auth.identity(request))
             await run_in_threadpool(self.accounts.unshare, person, member, epoch, state, grant=grant)
         except HktvError as exc:
-            return self.changed(exc)
-        return RedirectResponse(self.path, status_code=303)
+            return self.changed(exc, request=request)
+        return RedirectResponse(self.home, status_code=303)
 
     async def leave(self, request):
         person = self.account(request)
@@ -970,8 +1109,8 @@ class Connections:
             self.accounts.control(person).bind(self.auth.identity(request))
             await run_in_threadpool(self.accounts.unshare, owner, person, epoch, state, grant=grant, leaving=True)
         except HktvError as exc:
-            return self.changed(exc)
-        return RedirectResponse(self.path, status_code=303)
+            return self.changed(exc, request=request)
+        return RedirectResponse(self.home, status_code=303)
 
     async def select(self, request):
         person = self.account(request)
@@ -986,8 +1125,8 @@ class Connections:
             control.bind(self.auth.identity(request))
             await run_in_threadpool(self.accounts.select, person, owner, expected, None if grant == "own" else grant)
         except HktvError as exc:
-            return self.changed(exc)
-        return RedirectResponse(self.path, status_code=303)
+            return self.changed(exc, request=request)
+        return RedirectResponse(self.home, status_code=303)
 
 
 class BrowserRoutes:
@@ -995,6 +1134,8 @@ class BrowserRoutes:
         self.app, self.connections = app, connections
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] in ("http", "websocket") and scope.get("path", "").startswith(("/connections/", "/connect/")):
-            return await self.connections.app(scope, receive, send)
+        if scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path in ("/", "/connections") or path.startswith(("/connections/", "/connect/")):
+                return await self.connections.app(scope, receive, send)
         return await self.app(scope, receive, send)

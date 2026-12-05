@@ -71,7 +71,7 @@ def test_configured_auth_home_refusals_and_relay_pages_use_host_build(configured
     )
     portal = connections.Connections(accounts, auth=auth, claim=claim, client=Login())
     with client(portal) as browser:
-        home = browser.get("/connections/", headers=cookie(auth))
+        home = browser.get("/", headers=cookie(auth))
         assert home.status_code == 200
         assert_identity(home.text)
         refused = browser.post("/connections/start", headers={"Origin": PUBLIC})

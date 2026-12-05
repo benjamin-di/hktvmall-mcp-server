@@ -3,6 +3,63 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.18.1] - 2026-11-29
+
+### Fixed
+
+- Upgrade `signin-window[automation,oidc]` to `>=0.17.1,<0.18` (and `account-connections` to `>=1.7.2,<2`) for 12-hour browser sessions, atomic per-state pending OIDC login tracking, and OIDC Back-Channel Logout (`/connections/backchannel-logout`).
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.18.0.
+
+## [0.18.0] - 2026-11-27
+
+### Changed
+
+- Serve the browser home page at canonical root `/` using `signin-window` `0.15.0` (`BrowserAuth(..., home="/")`), while keeping OIDC (`/connections/login`, `/connections/callback`, `/connections/logout`) and POST action routes under `/connections/*`.
+- Redirect legacy `GET /connections` and `GET /connections/` requests to `/` with `308 Permanent Redirect` (`Cache-Control: no-store`) and point post-action redirects and back links to `/`.
+
+### Upgrade
+
+- Action required: none. Existing Pocket ID client callbacks (`/connections/callback`) are unchanged; old `/connections/` bookmarks redirect automatically.
+- Rollback: compatible with `v0.17.2`.
+
+## [0.17.2] - 2026-11-27
+
+### Changed
+
+- Keep HTTP keep-alive connections open for 65 seconds in uvicorn (`timeout_keep_alive=65`) so reverse proxies can reuse idle upstream connections without closing races.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 0.17.1; saved sessions, account controls and configuration formats are unchanged.
+
+## [0.17.1] - 2026-11-27
+
+### Fixed
+
+- Require `signin-window` 0.14.0. When a new sign-in is refused because an earlier one is still saving or has just completed, the earlier sign-in page keeps working instead of returning "not found".
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 0.17.0; saved sessions, account controls and configuration formats are unchanged.
+
+## [0.17.0] - 2026-11-27
+
+### Changed
+
+- Rebuild the HKTVmall Connections pages on `signin-window` 0.13.0 with the shared component kit: a basket status card, account facts, and lists of people for shared accounts and access. Routes, forms, authorisation and sharing behaviour are unchanged.
+- Show the optional app switcher when `SIGNIN_WINDOW_SUITE` is configured.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 0.16.11; saved sessions, account controls and configuration formats are unchanged.
+
 ## [0.16.11] - 2026-11-27
 
 ### Changed
