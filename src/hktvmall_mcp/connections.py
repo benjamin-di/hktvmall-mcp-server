@@ -440,7 +440,7 @@ class Connections:
     async def index(self, request):
         identity = self.auth.identity(request)
         if identity is None:
-            return RedirectResponse(self.path + "login", status_code=303)
+            return self.auth.entry(request)
         person = self.account(request)
         if person is None:
             return self.page(

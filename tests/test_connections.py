@@ -815,7 +815,7 @@ def test_signed_out_home_goes_straight_to_sign_in_and_owner_links_open_the_windo
     accounts, account, auth, portal = configured
     with client(portal) as browser:
         home = browser.get("/", follow_redirects=False)
-        assert home.status_code == 303 and home.headers["location"].endswith("/connections/login")
+        assert home.status_code == 303 and home.headers["location"].endswith("/connections/login?automatic=1")
         assert "?reauth=1" not in home.headers["location"]
         browser.post("/connections/start", headers=cookie(auth))  # pins the owner
         mismatch = browser.get("/", headers=cookie(auth, subject="another-subject"))

@@ -753,7 +753,7 @@ def test_cross_issuer_browser_refusal(settings, service, clock, tmp_path):
     )
     resp = client.get("/", headers={"Cookie": f"{auth_a.cookie}={sid_foreign}"})
     assert resp.status_code == 303
-    assert resp.headers["location"].endswith("/connections/login")
+    assert resp.headers["location"].endswith("/connections/login?automatic=1")
     # Defense-in-depth: even if auth.identity() returned a foreign issuer, Connections.account() refuses it.
     foreign_req = type("_Req", (), {})()
     orig_identity = portal.auth.identity
