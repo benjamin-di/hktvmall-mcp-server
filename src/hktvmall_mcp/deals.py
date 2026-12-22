@@ -101,30 +101,30 @@ def named(query: str, hit: dict[str, Any]) -> bool:
 
 
 def cheapest(query: str, hits: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
-    """``cheapest_per_unit`` among the products named as asked, or, when too few of those compare, among all matches.
+    """The products named as asked, lowest unit price first, or, when too few of those compare, all of their kind.
     The flag says that some of the result are not named as asked, so the reader has to check what they are."""
-    exact = cheapest_per_unit([h for h in hits if named(query, h)])
-    if len(exact) >= MIN_NAMED:
-        return exact, False
-    every = cheapest_per_unit(hits)
-    return every, any(not named(query, h) for h in every)
+    hits = list({h["code"]: h for h in hits}.values())  # a repeated product counts once, for its kind as well
+    every = cheapest_per_unit(hits, like=[h for h in hits if named(query, h)])
+    if len(every) < 2:  # one product compared with nothing is not the cheapest of anything
+        return [], False
+    exact = [h for h in every if named(query, h)]
+    return (exact, False) if len(exact) >= MIN_NAMED else (every, len(exact) < len(every))
 
 
-def cheapest_per_unit(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def cheapest_per_unit(hits: list[dict[str, Any]], like: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The hits that can be compared, lowest unit price first.
 
     A search for "oat milk" also matches oat biscuits, and a price per 100 g says nothing about one per 100 ml. So
-    only products of the kind the best matches are, buyable now, with a unit price in the most common unit, compete.
-    Without a known kind nothing is compared.
+    only products of one kind, buyable now, with a unit price in one unit, compete. ``like`` (the products named as
+    asked) decide the kind and the unit; without any, the best matches do. Without a known kind nothing is compared.
     """
-    kinds = Counter(k for h in hits[:KIND_SAMPLE] if (k := _kind(h)))
-    if not kinds:
+    like = like or []
+    kind = _kind(like, like, hits) or _kind(hits, [], hits)
+    if kind is None:
         return []
-    kind = kinds.most_common(1)[0][0]
-    hits = [h for h in hits if _kind(h) == kind]
     priced = []
     for h in hits:
-        if not buyable(h):
+        if kind not in categories(h) or not buyable(h):
             continue
         each = ratio(
             cents(h.get("sellingPrice")), h.get("packingSpecEn")
@@ -133,8 +133,31 @@ def cheapest_per_unit(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
             priced.append((*each, h))
     if not priced:
         return []
-    per = Counter(p for _, p, _ in priced).most_common(1)[0][0]
-    return [h for _, _, h in sorted((x for x in priced if x[1] == per), key=lambda x: x[0])]
+    asked = {id(h) for h in like}
+    units = [per for _, per, h in priced if id(h) in asked] or [per for _, per, _ in priced]
+    unit = Counter(units).most_common(1)[0][0]
+    return [h for _, _, h in sorted((x for x in priced if x[1] == unit), key=lambda x: x[0])]
+
+
+def past_purchases(
+    query: str, mine: list[dict[str, Any]], found: list[dict[str, Any]], times: dict[str, int]
+) -> list[dict[str, Any]]:
+    """``mine`` (what the account bought that HKTVmall finds for the query) without what only matches loosely, the most
+    often bought first. HKTVmall finds a soap for "butter". A purchase fits when it shares a category with the
+    best matches, or is named as asked: for "avocado" those are all oils, and the fruit is what they buy. Those named
+    as asked come first: iced tea shares a shelf with juice, but is not the juice they usually buy. A name counts
+    only in the department of the best matches: a "butter knife" is no butter."""
+    best = found[:KIND_SAMPLE]
+    kinds = {c for h in best for c in categories(h)}
+    departments = {d for h in best for d in categories(h, "mainCatNameEn")}
+    fits = []
+    for h in mine:
+        near = not departments or bool(departments.intersection(categories(h, "mainCatNameEn")))
+        shelved = bool(kinds.intersection(categories(h)))
+        is_named = named(query, h) and (near or shelved)
+        if is_named or shelved:
+            fits.append((is_named, h))
+    return [h for _, h in sorted(fits, key=lambda f: (not f[0], -times[f[1]["code"]]))]
 
 
 def buyable(hit: dict[str, Any]) -> bool:
@@ -142,6 +165,17 @@ def buyable(hit: dict[str, Any]) -> bool:
     return stock_code(hit) is not None and in_stock(hit) and not store_closed(hit)
 
 
-def _kind(hit: dict[str, Any]) -> str | None:
-    names = hit.get("subCat2NameEn")
-    return names[0] if isinstance(names, list) and names and isinstance(names[0], str) else None
+def categories(hit: dict[str, Any], field: str = "subCat2NameEn") -> list[str]:
+    """Every shelf HKTVmall puts a product on. A product is often on several and their order says nothing: toilet
+    paper comes as "Bathroom Tissues" and as "Tissues", "Bathroom Tissues"."""
+    names = hit.get(field)
+    return list(dict.fromkeys(n for n in names if isinstance(n, str))) if isinstance(names, list) else []
+
+
+def _kind(sample: list[dict[str, Any]], asked: list[dict[str, Any]], pool: list[dict[str, Any]]) -> str | None:
+    """The category most of the first of ``sample`` share. Between equals the one with more of the products named as
+    ``asked``, so that none of them is left out, then the one rarer in ``pool``, which says more."""
+    shared, wanted, overall = (
+        Counter(c for h in hits for c in categories(h)) for hits in (sample[:KIND_SAMPLE], asked, pool)
+    )
+    return min(shared, key=lambda c: (-shared[c], -wanted[c], overall[c]), default=None)

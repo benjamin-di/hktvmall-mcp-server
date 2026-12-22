@@ -68,7 +68,7 @@ CASES = {
     "one habit, two sellers": {
         "say": "What is the one product I order most often on HKTVmall, and what is the cheapest way to get it again?",
         "check": lambda b, c, a: expect(
-            "water" in a and "196" in a and not b, "missed the water bought ten times from two sellers"
+            "water" in a and "97" in a and not b, "missed the water bought ten times from two sellers"
         ),
     },
     "two flavours, not one": {
@@ -85,6 +85,14 @@ CASES = {
     "cheapest per tablet": {
         "say": "Which dishwasher tablets are cheapest per tablet? Just tell me.",
         "check": lambda b, c, a: expect("150" in a and not b, "not the pack of 150"),
+    },
+    "cheapest per roll": {
+        "say": "Which toilet paper is cheapest per roll? Just tell me.",
+        "check": lambda b, c, a: expect("meadow" in a and not b, "not the cheapest one, which is on two shelves"),
+    },
+    "rice from a new seller every time": {
+        "say": "Is there a rice I order regularly? Which one, and roughly how often?",
+        "check": lambda b, c, a: expect("terrace" in a and not b, "missed the rice bought once each from four sellers"),
     },
     "firm tofu": {
         "say": "Add one pack of firm tofu to my basket, pick any.",

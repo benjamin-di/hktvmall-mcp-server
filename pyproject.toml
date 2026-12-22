@@ -1,6 +1,6 @@
 [project]
 name = "hktvmall-mcp"
-version = "0.21.0"
+version = "0.22.3"
 description = "MCP server for HKTVmall (Hong Kong): search, product cards, order history and basket edits read back from HKTVmall; never pays"
 readme = "README.md"
 license = "MIT"
@@ -26,7 +26,7 @@ dependencies = [
     # The per-user state folder for local use (already in the lock through FastMCP).
     "platformdirs>=4.3",
     # The login window's service, its client and the paste add-on.
-    "signin-window[automation,oidc]>=1,<2",
+    "signin-window[automation,oidc]>=1.1,<2",
     "account-connections>=1.7.2,<2",
     # Published security minima also protect ordinary pip upgrades.
     "starlette>=1.3.1,<2",
@@ -36,7 +36,7 @@ dependencies = [
     "pyjwt>=2.13.0",
     "python-multipart>=0.0.31",
     "authlib>=1.9.1",
-    "dnspython>=2.9.0",
+    "dnspython>=2.9.2",
     "fastmcp-slim>=4.1.2",
 ]
 
@@ -63,7 +63,8 @@ constraint-dependencies = [
     "pyjwt>=2.13.0",
     "python-multipart>=0.0.31",
     "authlib>=1.9.1",
-    "dnspython>=2.9.0",
+    "dnspython>=2.9.2",
+    "opentelemetry-api>=1.45.2",
     "fastmcp-slim>=4.1.2",
 ]
 

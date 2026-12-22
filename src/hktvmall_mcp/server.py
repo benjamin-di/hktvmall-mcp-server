@@ -62,11 +62,12 @@ REVIEW_PROBE = "H0888001_S_10007711"  # a long-listed supermarket item; no revie
 MAX_HITS = 100  # bound the number of products and total response size per search call
 # sort=unit_price compares this many of HKTVmall's best matches per item (fewer when a call has many items).
 POOL, MAX_POOL = 40, 400
-# What an account buys often ranks far down in HKTVmall's search (its olive oil 35th, its water below 100th), so each
-# query is asked a second time among this many of the products bought most, in the same request.
-BOUGHT_IDS, MAX_BOUGHT = 200, 3
+# What an account buys often ranks far down in HKTVmall's search, below what a search returns, so each
+# query is asked a second time among this many of the products bought most, in the same request. HKTVmall ranks those
+# too, not by how often they were bought and with loose matches among them, so more are read than the few shown.
+BOUGHT_IDS, BOUGHT_POOL, MAX_BOUGHT_POOL, MAX_BOUGHT = 200, 20, 300, 3
 # usual_items looks this many of the most often bought products up, to put listings of one brand and pack size together.
-USUAL_POOL = 100
+USUAL_POOL = 300
 # The keep-alive thread looks every minute so a restart or a newer session file is proven signed in
 # at once (status reports unverified sessions as signed_in false); a failed attempt waits 15 min.
 KEEPALIVE_POLL, KEEPALIVE_RETRY = 60, 15 * 60
@@ -92,6 +93,13 @@ SEARCH_FAILED = (
 LOOSE_MATCH = (
     "Too few products named exactly like this could be compared, so the cheapest for these may be something else: "
     "check each title, or search again with other words or in Chinese: {items}"
+)
+CHECK_TITLES = (
+    "None of the products shown for these has every word asked for in its name, so they may be something else: check "
+    "each title, or search again with other words or in Chinese: {items}"
+)
+PAST_UNAVAILABLE = (
+    "Whether the account bought these before could not be looked up just now, so bought_before is missing: {items}"
 )
 NOT_COMPARED = "These could not be compared by price per unit, so they are in HKTVmall's own order: {items}"
 ORDERS_MISSING = "HKTVmall's order list came incomplete, so older orders are missing here. Try again in a few minutes."
@@ -418,12 +426,15 @@ class HktvService:
         per_query = max(1, min(per_query, MAX_HITS // len(queries)))
         by_unit_price = sort == "unit_price"
         limit = min(POOL, MAX_POOL // len(queries)) if by_unit_price else per_query
+        if bought:  # enough of the best matches to tell which kind of product the search is about
+            limit = max(limit, deals.KIND_SAMPLE)
         qs = [
             {"q": q.q, "brand": q.brand, "zone": zone, "limit": limit, "max_price_cents": q.max_price_cents}
             for q in queries
         ]
         usual_ids = sorted(bought, key=lambda i: -bought[i])[:BOUGHT_IDS]
-        again = [{**q, "zone": "all", "codes": usual_ids, "limit": MAX_BOUGHT} for q in qs] if usual_ids else []
+        among = {"zone": "all", "codes": usual_ids, "limit": min(BOUGHT_POOL, MAX_BOUGHT_POOL // len(queries))}
+        again = [{**q, **among} for q in qs] if usual_ids else []
         answers = self.site.search(qs + again)
         res, before = answers[: len(qs)], answers[len(qs) :] or [None] * len(qs)
         empty = [i for i, r in enumerate(res) if not r["hits"] and not r["failed"] and zone == "supermarket"]
@@ -438,16 +449,14 @@ class HktvService:
                 res[i] = {**r, "widened": True}
         if all(r["failed"] for r in res):
             raise HktvError("upstream_error", log_detail=f"search failed for all {len(res)} queries")
-        known = [
-            [
-                {**product(h), "times_bought": bought[h["code"]]}
-                for h in (b["hits"] if b else [])
-                if h["code"] in bought and _within(h, q.max_price_cents)
-            ][: max(1, MAX_HITS // (4 * len(queries)))]
-            for q, b in zip(queries, before, strict=True)
-        ]
+        most = max(1, min(MAX_BOUGHT, MAX_HITS // (4 * len(queries))))
+        known = []
+        for q, r, b in zip(queries, res, before, strict=True):
+            mine = [h for h in (b["hits"] if b else []) if h["code"] in bought and _within(h, q.max_price_cents)]
+            mine = deals.past_purchases(q.q, mine, r["hits"], bought)[:most]
+            known.append([{**product(h), "times_bought": bought[h["code"]]} for h in mine])
         per_query = min(per_query, max(1, (MAX_HITS - sum(map(len, known))) // len(queries)))
-        out, loose, uncompared = [], [], []
+        out, loose, uncompared, unlike = [], [], [], []
         for q, r, k in zip(queries, res, known, strict=True):
             mine = {"bought_before": k} if k else {}
             if r["failed"]:  # never a count of 0: nobody knows whether HKTVmall sells it
@@ -464,11 +473,15 @@ class HktvService:
                     loose.append(q.q)
                 if hits and not compared:
                     uncompared.append(q.q)
+                # The cheapest one named as asked is never hidden, not even when its size cannot be compared.
+                asked = [h for h in [*compared, *hits] if deals.named(q.q, h) and deals.buyable(h)]
                 hits = compared or hits
-                exact = next((h for h in compared if deals.named(q.q, h)), None)
-                if exact and exact not in hits[:per_query]:  # the cheapest one named as asked is never hidden
-                    hits = [*hits[: per_query - 1], exact]
-            shown = [product(h) for h in hits[:per_query]]
+                if asked and not any(deals.named(q.q, h) for h in hits[:per_query]):
+                    hits = [*hits[: per_query - 1], asked[0]]
+            hits = hits[:per_query]
+            if hits and q.q not in loose and not any(deals.named(q.q, h) for h in hits):
+                unlike.append(q.q)
+            shown = [product(h) for h in hits]
             for p in shown:
                 if p["id"] in bought:
                     p["times_bought"] = bought[p["id"]]
@@ -476,6 +489,10 @@ class HktvService:
         notes = []
         if loose:
             notes.append({"code": "loose_match", "text": LOOSE_MATCH.format(items=", ".join(loose))})
+        if unlike:
+            notes.append({"code": "check_titles", "text": CHECK_TITLES.format(items=", ".join(unlike))})
+        if past := [q.q for q, b in zip(queries, before, strict=True) if b and b["failed"]]:
+            notes.append({"code": "past_purchases_unavailable", "text": PAST_UNAVAILABLE.format(items=", ".join(past))})
         if uncompared:
             notes.append({"code": "not_compared", "text": NOT_COMPARED.format(items=", ".join(uncompared))})
         if any(r["failed"] for r in res):
@@ -636,7 +653,7 @@ class HktvService:
             now, known = {}, False
         if not known:
             notes.append({"code": "prices_unavailable", "text": PRICES_UNAVAILABLE})
-        ranked, families = usual.by_family(usual.summarize(read, today, min_orders), read, now, limit)
+        ranked, families = usual.by_family(usual.summarize(read, today, 1), read, now, min_orders, limit)
         rows = []
         for i in ranked:
             hit = now.get(i["id"])
@@ -1041,8 +1058,8 @@ def create_server(
         sort=unit_price finds cheaper alternatives: of up to 40 best matches it compares those of the same kind
         that are buyable and state a clear pack size (compared says how many), cheapest first; still read the titles
         (blends, flavours) and the notes. bought_before lists
-        what this account bought before that HKTVmall finds for these words, wherever it ranks, with times_bought:
-        prefer it when it is what the person means, and check the title, as it can match loosely. deal is a running
+        what this account bought before that fits these words, wherever it ranks: named like them first, then most
+        often bought (times_bought). Prefer it when it is what the person means, and check the title. deal is a running
         multi-buy offer; cheaper_at is another supermarket's lower price as HKTVmall recorded it. unavailable
         means the search failed for that item, not that it is not sold. HKTVmall's English search is weaker than its
         Chinese one: if candidates look off ("firm tofu" finds tofu cat litter), search the Chinese name too
@@ -1164,10 +1181,13 @@ def create_server(
     @mcp.tool(title="Usual items", annotations=READ)
     async def hktv_usual_items(
         limit: Annotated[
-            int, Field(ge=1, le=50, description="How many listings, the most usual brand and pack first")
+            int,
+            Field(ge=1, le=50, description="How many products; one brand and pack size counts once, with all listings"),
         ] = 20,
         last_orders: Annotated[int, Field(ge=2, le=100, description="How many of the newest orders to look at")] = 60,
-        min_orders: Annotated[int, Field(ge=1, le=20, description="Only products on at least this many orders")] = 2,
+        min_orders: Annotated[
+            int, Field(ge=1, le=20, description="On at least this many orders, all listings together")
+        ] = 2,
     ) -> UsualItems:
         """What the account keeps buying, for "my usual groceries" or "what am I running low on?": each product as
         search shows it (today's price, stock, deal) with history: times_ordered, usual_quantity, last_bought,

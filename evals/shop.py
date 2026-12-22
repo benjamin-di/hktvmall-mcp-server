@@ -74,6 +74,30 @@ def catalogue() -> list[dict]:
         item("TABS_60", "Dishwasher Tablets 60 pcs", "洗碗機片 60粒", 90, "60 pcs", "Dishwashing"),
         item("TABS_150", "Dishwasher Tablets 150 Tablets", "洗碗機片 150粒", 165, "150 Tablets", "Dishwashing"),
         item("TABS_30", "Dishwasher Tablets 30 pcs", "洗碗機片 30粒", 39, "30 pcs", "Dishwashing"),
+        *(  # one shelf or two, in any order: the first name alone hides the cheapest
+            item(
+                f"ROLLS_{n}",
+                f"Cloud Toilet Paper No. {n} 10 rolls",
+                "廁紙 10卷",
+                40 + n,
+                "10 rolls",
+                "Bathroom Tissues",
+            )
+            for n in range(4)
+        ),
+        item(
+            "ROLLS_BEST",
+            "Meadow Toilet Paper 10 rolls",
+            "草原廁紙 10卷",
+            27,
+            "10 rolls",
+            brand="Meadow",
+            subCat2NameEn=["Tissues", "Bathroom Tissues"],
+        ),
+        *(  # rice from another seller every time
+            item(f"RICE_S{n}", f"Terrace Jasmine Rice 5kg, {s}", "梯田香米 5公斤", 60 + n, "5kg", "Rice", "Terrace")
+            for n, s in enumerate(("Store A", "Store B", "Store C", "Store D"))
+        ),
         *(
             item(f"COFFEE_{n}", f"Roast House Ground Coffee No. {n} 250g", "研磨咖啡", 40 + n, "250g", "Coffee")
             for n in range(12)
@@ -81,8 +105,8 @@ def catalogue() -> list[dict]:
         item("COFFEE_USUAL", "Harbour Ground Coffee Dark 250g", "海港研磨咖啡 深焙", 58, "250g", "Coffee", "Harbour"),
         *two_sellers(
             "WATER",
-            ("Alp Spring Natural Mineral Water (Glass) - Full Case 12x750ml", "礦泉水 玻璃樽 原箱", 228, "12x750ml"),
-            ("Alp Spring (Glass Bottle) Natural Mineral Water 750ml x 12", "礦泉水 玻璃樽", 196, "750ml x 12"),
+            ("Alp Spring Natural Mineral Water - Full Case 12x1.5L", "礦泉水 原箱", 118, "12x1.5L"),
+            ("Alp Spring Natural Mineral Water 1.5L x 12", "礦泉水 12支", 97, "1.5L x 12"),
             brand="Alp Spring",
         ),
         *two_sellers(  # two flavours, and only the Chinese names say so
@@ -135,6 +159,7 @@ class Shop(FakeSite):
             bought += [("MILK_HILL", 2)] * (n < 8)
             bought += [("BUTTER", 1)] * (n % 4 == 1)
             bought += [("JAM", 1)] * (n == 3)
+            bought += [(f"RICE_S{n // 2}", 1)] * (n < 8 and n % 2 == 0)
             bought += [("COFFEE_USUAL", 1)] * (n % 3 == 0)
             bought += [(f"YOGHURT_S{n // 2}", 1)] * (2 <= n < 6)
             total = sum(self.products[c]["sellingPrice"] * q for c, q in bought)

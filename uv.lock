@@ -11,10 +11,11 @@ resolution-markers = [
 constraints = [
     { name = "authlib", specifier = ">=1.9.1" },
     { name = "cryptography", specifier = ">=50.0.0" },
-    { name = "dnspython", specifier = ">=2.9.0" },
+    { name = "dnspython", specifier = ">=2.9.2" },
     { name = "fastmcp-slim", specifier = ">=4.1.2" },
     { name = "idna", specifier = ">=3.15" },
     { name = "joserfc", specifier = ">=1.7.6" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "pydantic-settings", specifier = ">=2.14.2" },
     { name = "pyjwt", specifier = ">=2.13.0" },
     { name = "python-multipart", specifier = ">=0.0.31" },
@@ -327,11 +328,11 @@ wheels = [
 
 [[package]]
 name = "dnspython"
-version = "2.9.0"
+version = "2.9.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ef/4a/50822184bd67cc6493f0fb6a880749158fcd31ab3fa07409acfd91f9fc85/dnspython-2.9.0.tar.gz", hash = "sha256:b44dc6b18f07a8b1c56676a19fbfdb5209415b046a9cece286baafa87ff3f7f1", size = 423560, upload-time = "2026-10-09T00:07:24.352Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/49/900383b471c645a3c397f47b3211d1fcecb3a540c98f683494cdf86b33de/dnspython-2.9.2.tar.gz", hash = "sha256:8d4d39a513e649d634004ce4d39ade2352efcea472a0247535a5c2d18a9d7ba9", size = 455484, upload-time = "2026-11-03T23:56:53.601Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/02/cdcc9b7c051786a103c3b09e1003a82fa0c66bcb91ffbdabcfbf7b4163b9/dnspython-2.9.0-py3-none-any.whl", hash = "sha256:9a4aedb833c3c1b49214d04d44d3032ab7a9135f7c1d29a549b4ff78fd82fda9", size = 354822, upload-time = "2026-10-09T00:07:22.622Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/0c/5346358b3a20275d256978c35203ddc2c8617f78c1b23795b79ba22ced6d/dnspython-2.9.2-py3-none-any.whl", hash = "sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8", size = 360455, upload-time = "2026-11-03T23:56:52.088Z" },
 ]
 
 [[package]]
@@ -521,7 +522,7 @@ wheels = [
 
 [[package]]
 name = "hktvmall-mcp"
-version = "0.21.0"
+version = "0.22.3"
 source = { editable = "." }
 dependencies = [
     { name = "account-connections" },
@@ -556,7 +557,7 @@ requires-dist = [
     { name = "account-connections", specifier = ">=1.7.2,<2" },
     { name = "authlib", specifier = ">=1.9.1" },
     { name = "cryptography", specifier = ">=50.0.0" },
-    { name = "dnspython", specifier = ">=2.9.0" },
+    { name = "dnspython", specifier = ">=2.9.2" },
     { name = "fastmcp", specifier = "==4.1.2" },
     { name = "fastmcp-slim", specifier = ">=4.1.2" },
     { name = "idna", specifier = ">=3.15" },
@@ -566,7 +567,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.14.2" },
     { name = "pyjwt", specifier = ">=2.13.0" },
     { name = "python-multipart", specifier = ">=0.0.31" },
-    { name = "signin-window", extras = ["automation", "oidc"], specifier = ">=1,<2" },
+    { name = "signin-window", extras = ["automation", "oidc"], specifier = ">=1.1,<2" },
     { name = "starlette", specifier = ">=1.3.1,<2" },
 ]
 provides-extras = ["login"]
@@ -838,14 +839,14 @@ wheels = [
 
 [[package]]
 name = "opentelemetry-api"
-version = "1.45.1"
+version = "1.46.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2e/02/6e0ae9cc61bd3169d401077b507b3ebc344745171e1051ab430be012dcd9/opentelemetry_api-1.45.1.tar.gz", hash = "sha256:aa38ed19bcc084ba42782a73255b3582283eced7ad6dddbd6695189e69adfb75", size = 72804, upload-time = "2026-10-06T17:32:58.133Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ce/34/4c10355ecd42186c1b6585ec1bb8515e7ea2b62aa271664feb60f723e9e1/opentelemetry_api-1.46.2.tar.gz", hash = "sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16", size = 86882, upload-time = "2026-12-17T10:11:16.518Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/41/f7dcf80b81ee8e71c1a2b59f14208bc723edbd89ed027a73b175abf6348e/opentelemetry_api-1.45.1-py3-none-any.whl", hash = "sha256:b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb", size = 60256, upload-time = "2026-10-06T17:32:33.506Z" },
+    { url = "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl", hash = "sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e", size = 66146, upload-time = "2026-12-17T10:10:55.957Z" },
 ]
 
 [[package]]
@@ -1418,7 +1419,7 @@ wheels = [
 
 [[package]]
 name = "signin-window"
-version = "1.0.0"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1426,9 +1427,9 @@ dependencies = [
     { name = "starlette" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/aa/15/9533d7baf3b33f69f01de26e31175c2ede774e8ee124bb9a4ae9697536cf/signin_window-1.0.0.tar.gz", hash = "sha256:86a23817c390047fc1f1797e374fa854ae4b2ac9c7afc85b01901c80aae448f7", size = 433654, upload-time = "2026-12-22T08:30:27.676Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/16/da1b8260889591f6e71f4837c2e9fbb1629ff1bf239c0a349ca051635354/signin_window-1.1.0.tar.gz", hash = "sha256:a08c32da37d1a6a1ff9d52fce443d868ce0fdf9348feb263a9288f6814931306", size = 436828, upload-time = "2026-12-22T19:54:50.743Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/c0/f2b3118bff7347c3d9b94190d6ffe3d2d6c2d599ec7e23b16df5c775c173/signin_window-1.0.0-py3-none-any.whl", hash = "sha256:1cc6cd7b03984d1c568743bd2cf69747c80b582cea890dcab8fe2d347f32aadc", size = 197624, upload-time = "2026-12-22T08:30:26.533Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/3f/54713e2ba6ad2ae1d31e57b2638fff54adcc86dba0fe7fd0e53869a13773/signin_window-1.1.0-py3-none-any.whl", hash = "sha256:553a65ad1f456dd43ac61fcc4ee6253e2b4090feb1d0c2dc908988c6bd88e2a0", size = 198372, upload-time = "2026-12-22T19:54:49.398Z" },
 ]
 
 [package.optional-dependencies]

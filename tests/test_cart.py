@@ -276,3 +276,40 @@ def test_total_is_hktvmalls_total_payment_when_present(caplog):
     data["cartData"]["totalPriceWithTax"] = {"value": "318.6"}  # e.g. a voucher this view does not model
     assert cart.view(data)["totals"]["total"]["display"] == "HK$318.60"
     assert "differs from its parts" in caplog.text
+
+
+def test_what_cannot_be_added_does_not_count_towards_the_caps():
+    wine, shut = product("WINE", 200.0, "outOfStock"), {**product("SHUT", 200.0), "storeClosedStatus": 1}
+    site = FakeSite(products=[wine, shut, product("MILK", 25.0), product("DEAR", 200.0)])
+    wanted = [{"id": "WINE", "quantity": 20}, {"id": "SHUT", "quantity": 10}, {"id": "MILK", "quantity": 1}]
+    out = cart.update(site, wanted, False)
+    assert out["status"] != "requires_buyer_review" and site.lines == {"MILK": 1}
+    assert [c.get("reason") for c in out["changes"]] == ["out_of_stock", "store_closed", None]
+    out = cart.update(site, [*wanted, {"id": "DEAR", "quantity": 8}], False)
+    assert out["status"] == "requires_buyer_review" and site.lines == {"MILK": 1}
+    with pytest.raises(HktvError):
+        cart.update(site, [{"id": "WINE", "quantity": 1}] * 2, False)
+
+
+def test_the_basket_prices_a_line_whose_search_price_is_unsound():
+    site = FakeSite(lines={"X": 1}, products=[product("X", -1.0)])  # HK$10 in the basket
+    assert cart.update(site, [{"id": "X", "quantity": 2}], False)["status"] == "ok" and site.lines == {"X": 2}
+
+
+def test_nothing_without_a_sound_price_gets_past_the_value_check(monkeypatch):
+    real = FakeAccount.basket
+
+    def basket(self):
+        data = real(self)
+        for entry in data["cartDataGroupByDeliveryDate"]["deliveryDateOrderEntries"][0]["orderEntries"]:
+            del entry["basePrice"]
+        return data
+
+    monkeypatch.setattr(FakeAccount, "basket", basket)
+    site = FakeSite(lines={"X": 1}, products=[product("DEAR", 1600.0), product("ODD", -100.0)])  # X: not in search
+    out = cart.update(site, [{"id": "X", "quantity": 10}], False)
+    assert site.lines == {"X": 1} and out["changes"][0]["reason"] == "no_price"
+    out = cart.update(site, [{"id": "DEAR", "quantity": 1}, {"id": "ODD", "quantity": 1}], False)
+    assert out["status"] == "requires_buyer_review" and site.lines == {"X": 1}
+    cart.update(site, [{"id": "X", "quantity": 0}], False)
+    assert site.lines == {}  # lowering needs no price

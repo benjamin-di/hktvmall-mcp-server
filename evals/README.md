@@ -14,6 +14,10 @@ model does not answer the same way every time: read a failure before calling it 
 `--repeat 3`. A new case is worth
 keeping only if it fails when the behaviour it is about is broken. Run it before a release that changes a tool, a tool's text or a result.
 
+`uv run python evals/live_search.py` is the other half: sixty everyday searches against the real HKTVmall, as a guest and
+without a model. It fails when "cheapest" is not the cheapest and lists what gets no unit price or a warning. Six paced
+requests, and nothing is kept. Run it after changing `deals.py` or `units.py`.
+
 To see whether a case notices a broken behaviour, break it in a copy and run the copy's code: the server is started in a
 temporary directory, so the path has to be absolute.
 

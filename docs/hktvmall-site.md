@@ -32,7 +32,7 @@ names the area, such as `orders_schema_changed`): compare with this page, fix `s
 - `kaPriceList` is HKTVmall's price comparison: `PP` and `WE` are what the product page labels "Mart A" and "Mart B"
   ("Supermarket A/B Online Stores": regular prices, without flash or member offers). `DOWNSTAIRS_MARKET` is a price for
   similar, not identical, products and is not used. `recordDate` is `dd/mm/yyyy`.
-- `subCat2NameEn` is the shelf ("Milk & Soy Milk"). An `averageRating` of 0.0 with no reviews means "not rated".
+- `subCat2NameEn` lists the shelves ("Milk & Soy Milk"), often several, in no useful order. An `averageRating` of 0.0 with no reviews means "not rated".
 - `filter.code` with a list of ids and a `keyword` searches only among those products (300 ids and 11 queries: 1 s).
 - English search is weaker than Chinese ("firm tofu" finds tofu cat litter; 硬豆腐 finds tofu).
 - A price limit is `range: {"sellingPrice": "-19.9"}` (inclusive, decimals), as HKTVmall's own client sends it.

@@ -187,6 +187,133 @@ def test_cheaper_others_never_hide_the_cheapest_one_named_as_asked(service, site
     assert ids(2, gone, papaya[0], papaya[1]) == ["P0", "P1"]  # what is sold out is no answer to "cheapest"
 
 
+def shelved(code, price, name, shelves, pack="", **extra):
+    return {**product(code, price, name=name), "packingSpecEn": pack, "subCat2NameEn": shelves, **extra}
+
+
+def test_every_shelf_of_a_product_counts_whatever_their_order():
+    """HKTVmall lists the same toilet paper under one, two or three shelves: the first name alone hid the cheapest."""
+    rolls = [shelved(f"DEAR{n}", 40 + n, "Toilet Paper", ["Tissues", "Bathroom Tissues"], "10 rolls") for n in range(4)]
+    plain = [shelved(f"MID{n}", 35 + n, "Toilet Paper", ["Bathroom Tissues"], "10 rolls") for n in range(3)]
+    cheap = shelved("CHEAP", 25, "Toilet Paper", ["Tissues & Disposables", "Bathroom Tissues"], "10 rolls")
+    pocket = shelved("POCKET", 1, "Pocket Tissue, not Toilet Paper", ["Tissues", "Mini Tissues"], "10 rolls")
+    found, loose = deals.cheapest("toilet paper", [*rolls, *plain, cheap, pocket])
+    assert (
+        [h["code"] for h in found][:2] == ["CHEAP", "MID0"] and not loose and "POCKET" not in {h["code"] for h in found}
+    )
+    for broken in (None, "Milk", [None, 3], {}):
+        assert deals.categories({"subCat2NameEn": broken}) == []
+
+
+def test_between_shelves_everything_shares_none_named_as_asked_is_left_out():
+    top = [shelved(f"T{n}", 20 + n, "Fresh Milk", ["Dairy", "Drinks"], "1L") for n in range(10)]
+    found, _ = deals.cheapest("milk", [*top, shelved("LOW", 10, "Fresh Milk", ["Dairy"], "1L")])
+    assert found[0]["code"] == "LOW" and len(found) == 11
+    lows = [shelved(f"LOW{p}", p, "Fresh Milk", ["Dairy"], "1L") for p in (5, 10)]
+    thrice = [shelved("THRICE", 12, "Fresh Milk", ["Drinks"], "1L")] * 3
+    assert deals.cheapest("milk", [*top, *lows, *thrice])[0][0]["code"] == "LOW5"
+    assert deals.cheapest("milk", [top[0], top[0]]) == ([], False)  # HKTVmall repeating itself is no comparison
+
+
+@pytest.mark.parametrize("stock", [None, 3, {}, {"stockLevelStatus": None}, {"stockLevelStatus": {"code": 5}}])
+def test_a_malformed_stock_state_costs_only_that(stock):
+    broken = {**sized("ODD", 1, "1L"), "stock": stock}
+    assert server.product(broken)["availability"] == "unknown"
+    found, _ = deals.cheapest("oat milk", [broken, sized("A", 5, "1L"), sized("B", 4, "1L")])
+    assert [h["code"] for h in found] == ["B", "A"]
+
+
+def test_one_product_alone_is_not_the_cheapest(service, site):
+    site.products = {"RYE": sized("RYE", 40, "500g"), "TOAST": sized("TOAST", 12, "")}
+    r = service.search([Query(q="oat milk")], "all", 3, "unit_price")
+    assert r.results[0]["compared"] == 0 and [n["code"] for n in r.notes] == ["not_compared"]
+
+
+def test_products_named_as_asked_decide_what_is_compared():
+    """Two exact matches among many others were dropped, and "fresh milk" compared milk tea."""
+    tea = [shelved(f"TEA{n}", 5 + n, "HK Style Milk Tea", ["Tea"], "1L") for n in range(8)]
+    fresh = [shelved("DEAR", 27, "Fresh Milk", ["Milk"], "1L"), shelved("GOOD", 25, "Fresh Milk", ["Milk"], "1L")]
+    other = shelved("SKIM", 22, "Skimmed Milk", ["Milk"], "1L")
+    found, loose = deals.cheapest("fresh milk", [*tea, *fresh, other])
+    assert [h["code"] for h in found] == ["SKIM", "GOOD", "DEAR"] and loose is True
+    litter = [shelved(f"L{n}", 20, "Tofu Cat Litter", ["Cat Litter"], "2kg", nameZh="豆腐貓砂") for n in range(5)]
+    silken = shelved("SOFT", 9, "Silken Tofu", ["Soya"], "300g", nameZh="硬滑豆腐")
+    hard = shelved("HARD", 12, "Hard Tofu", ["Soya"], "300g", nameZh="硬豆腐")
+    assert [h["code"] for h in deals.cheapest("硬豆腐", [*litter, silken, hard])[0]] == ["SOFT", "HARD"]
+    powder = [shelved(f"P{n}", 5, "Milk Powder", ["Milk"], "500g") for n in range(5)]
+    found, _ = deals.cheapest("fresh milk", [*powder, *fresh])
+    assert [h["code"] for h in found] == ["GOOD", "DEAR"]  # and the unit they are sold in
+
+
+def test_one_named_as_asked_is_shown_even_when_its_size_is_unknown(service, site):
+    tea = [shelved(f"TEA{n}", 5 + n, "Milk Tea", ["Tea"], "1L") for n in range(5)]
+    fresh = shelved("FRESH", 25, "Fresh Milk", ["Milk"])
+    skim = [shelved(f"SKIM{n}", 20 + n, "Skimmed Milk", ["Milk"], "1L") for n in range(3)]
+    for others, code in ((tea, "not_compared"), ([*tea, *skim], "loose_match")):  # milk tea is never the comparison
+        site.search = lambda qs, hits=(*others, fresh): [{"total": 9, "hits": list(hits), "failed": False}]
+        r = service.search([Query(q="fresh milk")], "all", 3, "unit_price")
+        best = ["SKIM0", "SKIM1"] if code == "loose_match" else ["TEA0", "TEA1"]
+        assert [p["id"] for p in r.results[0]["products"]] == [*best, "FRESH"]
+        assert [n["code"] for n in r.notes] == [code]
+
+
+def test_a_search_that_finds_something_else_says_so(service, site):
+    """ "firm tofu" found three cat litters without a word."""
+    litter = [shelved(f"L{n}", 20, "Tofu Cat Litter", ["Cat Litter"], "2kg") for n in range(3)]
+    tofu = shelved("TOFU", 9, "Firm Tofu", ["Soya"], "300g")
+
+    def notes(*hits, sort="relevance"):
+        site.search = lambda qs: [{"total": len(hits), "hits": list(hits), "failed": False}]
+        return service.search([Query(q="firm tofu")], "all", 3, sort).notes or []
+
+    [note] = notes(*litter)
+    assert note["code"] == "check_titles" and "firm tofu" in note["text"]
+    assert notes(*litter[:2], tofu) == [] == notes()[1:] and [n["code"] for n in notes(*litter, tofu)] == [
+        "check_titles"
+    ]
+    assert [n["code"] for n in notes(*litter, sort="unit_price")] == ["loose_match"]  # said once
+
+
+def test_past_purchases_fit_the_search_and_the_most_bought_come_first(service, site):
+    """What HKTVmall matches loosely is left out, and a long list shows the one they buy most."""
+    butter = [shelved(f"B{n}", 30, "Salted Butter", ["Dairy", "Butter"]) for n in range(10)]
+    soap = shelved("SOAP", 20, "Hand Soap", ["Soap"])
+    ghee = shelved("GHEE", 60, "Ghee", ["Butter"])
+    mine = [shelved(f"M{n}", 30, "Unsalted Butter", ["Butter"]) for n in range(3)]
+    times = {"SOAP": 9, "GHEE": 8, "M0": 1, "M1": 2, "M2": 5}
+
+    def before(query, found, bought, queries=1, failed=False):
+        answers = [{"total": len(found), "hits": found, "failed": failed}] * queries
+        answers += [{"total": len(bought), "hits": bought, "failed": False}] * queries
+        site.search = lambda qs: answers
+        results = service.search([Query(q=query)] * queries + [], "all", 3, "relevance", times).results
+        return [p["id"] for p in results[0].get("bought_before", [])]
+
+    assert before("butter", butter, [soap, *mine, ghee]) == ["M2", "M1", "M0"]
+    assert before("butter", butter, [soap, ghee]) == ["GHEE"]  # its name does not say so, its shelf does
+    assert before("butter", butter, [soap]) == []
+    assert before("butter", butter, [soap, *mine, ghee], queries=15) == ["M2"]
+    oils = [shelved(f"OIL{n}", 90, "Avocado Oil", ["Cooking Oil"]) for n in range(10)]
+    assert before("avocado", oils, [shelved("M0", 20, "Avocado (2 pcs)", ["Fruits"]), soap]) == ["M0"]
+    shop = [{**h, "mainCatNameEn": ["Supermarket"]} for h in butter]
+    knife = shelved("SOAP", 60, "Butter Knife", ["Cutlery"], mainCatNameEn=["Housewares"])
+    baking = {**mine[0], "subCat2NameEn": ["Baking"], "mainCatNameEn": ["Supermarket", "Housewares"]}
+    assert before("butter", shop, [knife, baking]) == ["M0"]  # another shelf of the supermarket, not another department
+    unshelved = [{**h, "subCat2NameEn": None} for h in butter]
+    assert before("butter", unshelved, [soap, ghee, mine[0]]) == ["M0"]  # without shelves only the name can tell
+    other_shelf = shelved("SOAP", 30, "Cooking Butter", ["Baking"])  # bought nine times
+    assert before("butter", butter, [*mine, ghee, other_shelf]) == ["SOAP", "M2", "M1"]
+
+
+def test_a_failed_look_at_past_purchases_is_said(service, site):
+    site.search = lambda qs: [
+        {"total": 1, "hits": [product("NEW", name="Tea")], "failed": False},
+        {"total": 0, "hits": [], "failed": True},
+    ]
+    [note] = service.search([Query(q="tea")], "all", 3, "relevance", {"A": 1}).notes
+    assert note["code"] == "past_purchases_unavailable" and "tea" in note["text"]
+
+
 def test_what_was_bought_before_is_found_wherever_it_ranks(service, site):
     names = {f"M{n}": "Oat Milk" for n in range(30)} | {
         "MINE": "Oat Milk Barista",
@@ -218,7 +345,7 @@ def test_past_purchases_respect_the_price_limit_and_ignore_foreign_or_failed_ans
         assert [p["id"] for p in row["products"]] == ["NEW"]
         return [p["id"] for p in row.get("bought_before", [])]
 
-    assert answers(product("A", 10), product("B", 11), product("FOREIGN", 1)) == ["A"]
+    assert answers(*(product(c, p, name="Tea") for c, p in (("A", 10), ("B", 11), ("FOREIGN", 1)))) == ["A"]
     assert answers(failed=True) == []
 
 
@@ -427,33 +554,38 @@ def test_listings_of_one_brand_and_pack_come_together_with_their_own_numbers(ser
         ]
     listings = [
         listing("MILK", "Example Dairy", "1L", 20),
-        listing("WATER1", "Example Spring", "12x750ml", 228),
-        listing("WATER2", "EXAMPLE SPRING ", "750ml x 12", 196),
+        listing("WATER1", "Example Spring", "12x1.5L", 118),
+        listing("WATER2", "EXAMPLE SPRING ", "1.5L x 12", 97),
         listing("TEA", "Example Spring", "500ml", 9),
         listing("ONCE", "Example Dairy", "1L", 9),
     ]
     site.products = {h["code"]: h for h in listings}
     result = service.usual_items(20, 60, 2)
+    assert "MILK + ONCE: 4 orders" in result.notes[0]["text"]
     assert [n["code"] for n in result.notes] == ["several_listings"] and "WATER1 + WATER2: 5 orders" in result.notes[0][
         "text"
     ]
-    assert service.usual_items(1, 60, 2).notes is None  # nothing is said about a listing that is not shown
+    [first, second] = service.usual_items(
+        1, 60, 2
+    ).products  # one product was asked for: it comes with all its listings
+    assert (first["id"], second["id"]) == ("WATER1", "WATER2")
     out = result.products
     # Water is on five orders over two listings, milk on four: the family leads, and no count is merged.
     assert [(p["id"], p["history"]["times_ordered"]) for p in out] == [
         ("WATER1", 3),
         ("WATER2", 3),
         ("MILK", 4),
+        ("ONCE", 1),  # alone it is no habit, but it may be the same milk
         ("TEA", 2),
     ]
-    assert [p["price"]["cents"] for p in out[:2]] == [22800, 19600]
+    assert [p["price"]["cents"] for p in out[:2]] == [11800, 9700]
     together = [p["history"].get("orders_with_this_brand_and_pack") for p in out]
-    assert together == [5, 5, None, None]  # one order had both; milk has one listing in the result
+    assert together == [5, 5, 4, 4, None]  # one order had both waters
     site.lookup_fails = True  # without brands every listing stands alone, by its own count
     assert [p["id"] for p in service.usual_items(20, 60, 2).products][0] == "MILK"
 
 
-def test_the_combined_count_covers_exactly_the_listings_shown():
+def test_a_family_comes_whole_and_its_count_covers_all_of_it():
     hits = {c: {"brandEn": "Example Dairy", "packingSpecEn": "500g"} for c in "ABCD"} | {"EGG": {}}
     days = [("2030-03-01", "A"), ("2030-03-02", "AB"), ("2030-03-03", "B"), ("2030-03-04", "C"), ("2030-03-05", "DD")]
     orders = [bought(day, *((c, 1, 100, {}) for c in codes)) for day, codes in days]
@@ -463,17 +595,73 @@ def test_the_combined_count_covers_exactly_the_listings_shown():
     orders.append({**bought("2030-03-08", ("A", 1, 100, {})), "placed": None})
 
     def usually(min_orders, limit):
-        rows, families = usual.by_family(usual.summarize(orders, date(2030, 3, 9), min_orders), orders, hits, limit)
+        rows, families = usual.by_family(usual.summarize(orders, date(2030, 3, 9), 1), orders, hits, min_orders, limit)
         together = [r["history"].get("orders_with_this_brand_and_pack") for r in rows]
         return [r["id"] for r in rows], together, [(sorted(ids), n) for ids, n in families]
 
-    # C and D are on one order each: below min_orders they are not shown, so they are not counted either.
-    assert usually(2, 9) == (["EGG", "B", "A"], [None, 3, 3], [(["A", "B"], 3)])
-    assert usually(2, 2) == (["EGG", "B"], [None, None], [])  # the other half is cut off: nothing to add up
-    ids, together, families = usually(1, 9)
-    assert ids[-1] == "EGG" and together == [5, 5, 5, 5, None] and families == [(["A", "B", "C", "D"], 5)]
-    ids, _, [(shown, count)] = usually(1, 3)
-    assert sorted(ids) == shown and count == len([1 for _, codes in days if set(codes) & set(shown)])
+    whole = [(["A", "B", "C", "D"], 5)]  # the cancelled, gift and undated ones count for nothing
+    ids, together, families = usually(5, 9)
+    assert sorted(ids) == ["A", "B", "C", "D"] and together == [5, 5, 5, 5] and families == whole
+    ids, together, families = usually(2, 2)
+    assert ids[-1] == "EGG" and together == [5, 5, 5, 5, None] and families == whole
+    assert usually(2, 1)[2] == whole and usually(6, 9) == ([], [], [])
+
+
+def test_a_staple_from_a_new_seller_every_time_is_still_usual(service, site):
+    sellers = [f"WATER{n}" for n in range(4)]
+    _history(site, 4, ["X"])
+    for order, code in zip(site.orders["completed"], sellers, strict=True):
+        site.order_entries[order["code"]] = [
+            {"product": {"code": code}, "productName": code, "quantity": 1, "entryPrice": "$ 9"}
+        ]
+    site.products = {
+        c: {**product(c, name=c), "brandEn": "Example Spring", "packingSpecEn": "1.5L x 12"} for c in sellers
+    }
+    out = service.usual_items(20, 60, 2)
+    assert {p["id"] for p in out.products} == set(sellers)
+    assert {p["history"]["orders_with_this_brand_and_pack"] for p in out.products} == {4}
+    assert service.usual_items(20, 60, 5).products == []
+
+
+def test_unlike_things_of_a_no_name_brand_are_no_habit():
+    """A mug, a towel and a lamp of one no-name brand, each "1pcs", are three products bought once."""
+
+    def usually(**hits):
+        orders = [bought(f"2030-03-0{n + 1}", (c, 1, 100, {})) for n, c in enumerate(hits)]
+        found = {c: {"brandEn": b, "packingSpecEn": p, "subCat2NameEn": s} for c, (b, p, s) in hits.items()}
+        rows, families = usual.by_family(usual.summarize(orders, date(2030, 3, 9), 1), orders, found, 2, 9)
+        return {r["id"] for r in rows}, [n for _, n in families]
+
+    one = "1pcs"
+    assert usually(MUG=("Any", one, ["Mugs"]), TOWEL=("Any", one, ["Towels"]), LAMP=("Any", one, ["Lamps"])) == (
+        set(),
+        [],
+    )
+    assert usually(A=("Any", one, ["Lamps"]), B=("Any", one, ["Lamps"])) == (set(), [])
+    soap, drink, tea = ["Soap"], ["Drinks", "Tea"], ["Tea"]
+    mixed = usually(A=("X", "500ml", soap), B=("X", "500ml", drink), C=("X", "500ml", tea), D=("X", "500ml", soap))
+    assert mixed[0] == {"A", "B", "C", "D"} and mixed[1] == [2, 2]
+    assert usually(A=("X", "500ml", soap), B=("X", "500ml", drink)) == (set(), [])
+
+
+def test_flavours_never_push_out_another_product_and_the_answer_stays_bounded():
+    def drink(n):
+        return {"brandEn": "Example Soy", "packingSpecEn": "250ml x 6"}
+
+    flavours = [f"SOY{n}" for n in range(3)]
+    orders = [bought(f"2030-03-0{n + 1}", (flavours[n % 3], 1, 100, {})) for n in range(6)]
+    orders += [bought(f"2030-02-0{n + 1}", ("MILK", 1, 100, {})) for n in range(5)]
+    hits = {c: drink(c) for c in flavours}
+    rows, _ = usual.by_family(usual.summarize(orders, date(2030, 3, 9), 1), orders, hits, 2, 2)
+    assert [r["id"] for r in rows][-1] == "MILK" and len(rows) == 4
+    many = [bought("2030-03-01", *((f"F{f}_{n}", 1, 100, {}) for f in range(5) for n in range(30)))] * 2
+    hits = {f"F{f}_{n}": {"brandEn": f"Brand {f}", "packingSpecEn": "1L"} for f in range(5) for n in range(30)}
+    rows, families = usual.by_family(usual.summarize(many, date(2030, 3, 9), 1), many, hits, 2, 50)
+    assert len(rows) == 90 <= usual.MAX_LISTINGS and [len(ids) for ids, _ in families] == [30, 30, 30]
+    huge = [bought("2030-03-01", *((f"F0_{n}", 1, 100, {}) for n in range(130)))] * 2
+    hits = {f"F0_{n}": {"brandEn": "Brand", "packingSpecEn": "1L"} for n in range(130)}
+    rows, _ = usual.by_family(usual.summarize(huge, date(2030, 3, 9), 1), huge, hits, 2, 1)
+    assert len(rows) == usual.MAX_LISTINGS
 
 
 def test_orders_say_when_an_english_title_is_shared_by_several_products(service, site):

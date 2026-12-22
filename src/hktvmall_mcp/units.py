@@ -1,6 +1,7 @@
 """Unit prices from HKTVmall's pack size (``packingSpecEn``), only when the size is unambiguous.
 
-On a sample of a few hundred supermarket hits it read about four in five sizes and refused the rest
+On the results of 60 everyday searches about half the products got a unit price: more than a third state no pack size
+at all (most fresh fruit and vegetables), and of the stated ones it read three in four and refused the rest
 (tests/fixtures/pack_sizes.json pins every branch). The pack size, not the title, is the source: titles drop
 multipliers ("Full Case 1L" is ``12x1L``). Ranges, mixed packs ("530ml+530g"), alternatives ("1L / 1000ml"), two
 measures and free text are refused, because a wrong unit price misleads more than a missing one.

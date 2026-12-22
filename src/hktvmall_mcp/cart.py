@@ -49,7 +49,10 @@ UNAVAILABLE = frozenset({"outOfStock", "stockNotifiable"})
 
 
 def stock_code(product: dict[str, Any] | None) -> str | None:
-    return ((product or {}).get("stock") or {}).get("stockLevelStatus", {}).get("code")
+    value: Any = product
+    for key in ("stock", "stockLevelStatus", "code"):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value if isinstance(value, str) else None
 
 
 def in_stock(product: dict[str, Any] | None) -> bool:
@@ -174,10 +177,7 @@ def quantities(basket: dict[str, Any]) -> dict[str, int]:
 def precheck(
     changes: list[dict[str, Any]], have: dict[str, int], prices: dict[str, int], confirmed: bool
 ) -> dict[str, Any] | None:
-    """Caps before anything is sent. Returns a refusal or None."""
-    ids = [c["id"] for c in changes]
-    if len(set(ids)) != len(ids):
-        raise invalid("each id may appear once in changes")
+    """Caps before anything is sent; ``changes`` are those that will be. Returns a refusal or None."""
     if confirmed:
         return None
     # Only increases need the person's agreement: lowering a line the person set high never does.
@@ -244,7 +244,10 @@ def reconcile(
 
 
 def update(site, changes: list[dict[str, Any]], confirmed: bool) -> dict[str, Any]:
-    """caps -> skip known-bad -> apply -> read back (repair a zero-quantity line once) -> reconcile."""
+    """skip known-bad -> caps -> apply -> read back (repair a zero-quantity line once) -> reconcile."""
+    ids = [c["id"] for c in changes]
+    if len(set(ids)) != len(ids):
+        raise invalid("each id may appear once in changes")
     with site.account() as acct:
         before_basket = view(acct.basket())
         before = quantities(before_basket)
@@ -254,15 +257,13 @@ def update(site, changes: list[dict[str, Any]], confirmed: bool) -> dict[str, An
         if increases and not products and not site.search_works():
             # Search answering nothing at all is an outage, not "none of these are sold": change nothing.
             raise HktvError("upstream_error", log_detail="search empty during update")
-        prices = {i: cents(p.get("sellingPrice")) for i, p in products.items()}
+        # A negative price is no price: it would offset the others' in the value check.
+        prices = {i: c for i, p in products.items() if (c := cents(p.get("sellingPrice"))) is not None and c >= 0}
         for line in before_basket["line_items"]:  # the basket prices a line it holds when search cannot
             if prices.get(line["id"]) is None and line.get("unit_price"):
                 prices[line["id"]] = line["unit_price"]["cents"]
-        unpriced = {i for i in increases if i in products and prices.get(i) is None}
-        prices = {i: c for i, c in prices.items() if c is not None}
-        refusal = precheck(changes, before, prices, confirmed)
-        if refusal:
-            return {**refusal, "basket": before_basket}
+        prices = {i: c for i, c in prices.items() if c >= 0}
+        unpriced = {i for i in increases if i not in prices}
         skipped: dict[str, str] = {}
         adds, sets, removes = [], [], []
         for c in changes:
@@ -284,6 +285,10 @@ def update(site, changes: list[dict[str, Any]], confirmed: bool) -> dict[str, An
                 adds.append((sku, want))
             else:
                 sets.append((sku, want))
+        # What is skipped adds nothing, so a sold-out case of wine is no reason to ask about the milk.
+        refusal = precheck([c for c in changes if c["id"] not in skipped], before, prices, confirmed)
+        if refusal:
+            return {**refusal, "basket": before_basket}
         if adds:
             acct.verify()  # CSRF for the legacy add, and proof the sign-in is alive (raises before any write)
         stopped: str | None = None

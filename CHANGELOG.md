@@ -3,6 +3,69 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.22.3] - 2026-12-23
+
+### Changed
+
+- Examples in the documentation, comments and tests are invented ones. Nothing else changes.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.22.2; saved files are unchanged.
+
+## [0.22.2] - 2026-12-23
+
+### Security
+
+- dnspython 2.9.2 and opentelemetry-api 1.46.2: both older versions could be slowed down by crafted input.
+
+### Fixed
+
+- `hktv_usual_items` (0.22.0) counted unlike products of a no-name brand as one, when all gave "1pcs" as their size. Listings count together only when they share a category and state a real pack size.
+- `bought_before` leaves out a past purchase from another department that only has the word in its name ("butter knife" for "butter").
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.22.1; saved files are unchanged.
+
+## [0.22.1] - 2026-12-23
+
+### Fixed
+
+- Trying a sign-in again while another one is open no longer uses up the link: it keeps working once the other sign-in has ended.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with the previous version.
+
+## [0.22.0] - 2026-12-23
+
+### Changed
+
+- `bought_before` leaves out what only matches loosely (a soap for "butter"): a past purchase has to share a category with the best matches or be named as asked. Those named as asked come first, then the most often bought.
+- `hktv_usual_items` counts the listings of one brand and pack size together towards `min_orders`, and once towards `limit`. A product bought once each from four sellers now appears, and several flavours of one brand no longer push out another product. `limit` therefore counts products, not listings; an answer has at most 100 listings.
+
+### Added
+
+- A search says in `notes` when none of the products shown is named as asked (`check_titles`), as when "firm tofu" finds cat litter, and when past purchases could not be looked up (`past_purchases_unavailable`).
+- `evals/live_search.py`: sixty everyday searches against the real HKTVmall as a guest, which fail when "cheapest" is not the cheapest.
+
+### Fixed
+
+- `sort="unit_price"` missed the cheapest product when HKTVmall listed it under several categories, because only the first was read.
+- `sort="unit_price"` dropped products named as asked when there were only one or two of them and the best matches were something else. They now decide what is compared. One product alone is no longer called the cheapest (`not_compared`).
+- `hktv_update_cart` counted items it cannot add (sold out, shop closed) towards the HK$1,500 and 15-piece checks and asked about them.
+- `hktv_update_cart` could raise a line without a known price, or beside an item with a negative one, past the HK$1,500 check without asking. Such an item is now rejected (`no_price`).
+- A malformed stock state from HKTVmall costs the stock state, not the whole call.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.21.0; saved files are unchanged.
+
 ## [0.21.0] - 2026-12-22
 
 ### Changed
