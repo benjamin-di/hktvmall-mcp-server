@@ -22,25 +22,36 @@ MEASURES = {
     "gm": ("g", 1),
     "kg": ("g", 1000),
 }
-# Counted things that multiply a measure ("90g x 5 pcs"); only rolls and pieces become a unit of their own.
-COUNTS = {"pcs", "pc", "pieces", "piece", "eggs", "rolls", "roll", "packs", "pack", "pk", "bags", "bottles", "cans"}
-COUNT_UNIT = {"rolls": "roll", "roll": "roll", "pcs": "piece", "pc": "piece", "pieces": "piece", "piece": "piece"}
-COUNT_UNIT["eggs"] = "piece"
+# Counted things that become a unit of their own. A tablet, a capsule and a pod are each one dose or wash, and sellers
+# write the same product as "50pcs", "50 tablets" or "50 capsules", so all of them are pieces and compare.
+COUNT_UNIT = {
+    **dict.fromkeys(("roll", "rolls"), "roll"),
+    **dict.fromkeys(("sheet", "sheets"), "sheet"),
+    **dict.fromkeys(("pc", "pcs", "piece", "pieces", "eggs"), "piece"),
+    **dict.fromkeys(("tablet", "tablets", "tab", "tabs", "capsule", "capsules", "pill", "pills"), "piece"),
+    **dict.fromkeys(("pod", "pods", "softgel", "softgels"), "piece"),
+}
+# Containers only multiply what is in them ("90g x 5 packs"); a bare "3 bags" says nothing about the content.
+COUNTS = {"pack", "packs", "pk", "bag", "bags", "bottle", "bottles", "can", "cans", "box", "boxes"} | set(COUNT_UNIT)
 AMBIGUOUS = re.compile(r"[+~/]|\d\s*-\s*\d")
 PART = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]+)?\.?", re.I)
-PAREN = re.compile(r"\((\d+(?:\.\d+)?)\s*(ml|l|g|kg)\)", re.I)
+TIMES = re.compile(r"\s*[x×*]\s*(?=\d)", re.I)  # only before a number: "3 boxes" holds no multiplication
+# The size in brackets, alone or after how it is cut: "6-slice (230g)". Anything else beside the brackets
+# may be another size or a multiplier ("6-pack (250ml)", "(250ml) x 6", "500g (250g)") and is refused.
+PAREN = re.compile(r"(?:\d+-slices?\s*)?\((\d+(?:\.\d+)?)\s*(ml|l|g|kg)\)", re.I)
 SUFFIX = re.compile(r"\s*\b(?:family\s+)?pack$", re.I)
+PREFIX = re.compile(r"^box\s+of\s+", re.I)
 
 
 def parse(spec: str | None) -> tuple[str, float] | None:
-    """('ml'|'g', total) or ('roll'|'piece', count), or None when the size is not certain."""
-    if not spec or AMBIGUOUS.search(spec):
+    """('ml'|'g', total) or ('roll'|'sheet'|'piece', count), or None when the size is not certain."""
+    if not isinstance(spec, str) or not spec or AMBIGUOUS.search(spec):
         return None
-    s = SUFFIX.sub("", spec.strip())
-    paren = PAREN.search(s)
-    if paren:  # "6-slice (230g)": the weight in brackets is the size
+    s = PREFIX.sub("", SUFFIX.sub("", spec.strip()))
+    paren = PAREN.fullmatch(s)
+    if paren:
         s = paren.group(1) + paren.group(2)
-    parts = [p.strip() for p in re.split(r"\s*[x×*]\s*", s, flags=re.I) if p.strip()]
+    parts = [p.strip() for p in TIMES.split(s) if p.strip()]
     measure: tuple[str, float] | None = None
     multiplier, counted = 1.0, None
     for part in parts:
@@ -57,7 +68,10 @@ def parse(spec: str | None) -> tuple[str, float] | None:
             measure = (base, n * factor)
         elif unit in COUNTS or unit == "":
             multiplier *= n
-            counted = COUNT_UNIT.get(unit, counted)
+            if unit in COUNT_UNIT:
+                if counted and counted != COUNT_UNIT[unit]:
+                    return None  # "10 rolls x 200 sheets": per roll or per sheet?
+                counted = COUNT_UNIT[unit]
         else:
             return None
     if measure:
@@ -67,12 +81,20 @@ def parse(spec: str | None) -> tuple[str, float] | None:
     return None
 
 
-def unit_price(cents: int | None, spec: str | None) -> dict[str, Any] | None:
-    """{cents, per} per 100ml, 100g, roll or piece; None when the price or the size is not certain."""
+def ratio(cents: int | None, spec: str | None) -> tuple[float, str] | None:
+    """The unrounded unit price in cents and its unit, for comparing; None when price or size is not certain."""
     size = parse(spec)
     if not size or not cents:
         return None
     base, qty = size
     if base in ("ml", "g"):
-        return {"cents": round(cents * 100 / qty), "per": f"100{base}"}
-    return {"cents": round(cents / qty), "per": base}
+        return cents * 100 / qty, f"100{base}"
+    if base == "sheet":  # one sheet costs a few cents: too little to show or compare
+        return cents * 100 / qty, "100 sheets"
+    return cents / qty, base
+
+
+def unit_price(cents: int | None, spec: str | None) -> dict[str, Any] | None:
+    """{cents, per} per 100ml, 100g, 100 sheets, roll or piece; None when the price or the size is not certain."""
+    each = ratio(cents, spec)
+    return {"cents": round(each[0]), "per": each[1]} if each else None

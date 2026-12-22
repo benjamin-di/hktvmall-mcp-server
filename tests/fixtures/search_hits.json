@@ -80,6 +80,29 @@
    }
   ],
   "imageLink": "https://images.hktvmall.com/h9990001/100001/h9990001_20000001b_300101120000_01_300.jpg",
+  "kaPriceList": [
+   {
+    "code": "PP",
+    "formattedValue": "$ 31.50",
+    "priceValue": 31.5,
+    "recordDate": "02/03/2030",
+    "sequence": 1
+   },
+   {
+    "code": "WE",
+    "formattedValue": "$ 18.90",
+    "priceValue": 18.9,
+    "recordDate": "01/03/2030",
+    "sequence": 2
+   },
+   {
+    "code": "DOWNSTAIRS_MARKET",
+    "formattedValue": "$ 9.00",
+    "priceValue": 9.0,
+    "recordDate": "02/03/2030",
+    "sequence": 102
+   }
+  ],
   "mainCatNameEn": [
    "Supermarket"
   ],
@@ -103,6 +126,7 @@
     "value": 54.9
    }
   ],
+  "salesNumberStringEn": "1K+ Sold",
   "sellingPrice": 54.9,
   "stock": {
    "consignmentWarehouse": false,
@@ -120,7 +144,19 @@
   "storeClosedStatus": 0,
   "storeCode": "H9990001",
   "storeNameEn": "EXAMPLE MART",
+  "subCat2NameEn": [
+   "Milk & Soy Milk"
+  ],
   "summaryEn": "Example Fresh Milk (3 Packs) *Shelf life is at least 10 days",
+  "thresholdPromotionEn": {
+   "code": "EX_FP_1",
+   "discountType": "FREEGIFT",
+   "endTime": 1899000000000,
+   "label": "Buy $60, get a free gift",
+   "name": "Buy $60 of selected products,<BR>get a free Example Oat Drink",
+   "startTime": 1898000000000,
+   "thresholdType": "AMOUNT"
+  },
   "urlEn": "main/EXAMPLE-MART/s/H9990001/Supermarket/Supermarket/Beverages/Milk-%26-Soy-Milk/Example-Fresh-Milk-1L-x-3/p/H9990001_S_20000001B"
  },
  {
@@ -210,6 +246,7 @@
    }
   ],
   "promotionTextEn": "Toasty Flavour! | RSP $120",
+  "salesNumberStringEn": "50+ Sold",
   "sellingPrice": 98.0,
   "stock": {
    "consignmentWarehouse": false,
@@ -227,6 +264,9 @@
   "storeClosedStatus": 1,
   "storeCode": "H9990003",
   "storeNameEn": "Example Grocer's Corner",
+  "subCat2NameEn": [
+   "Cooking Oil"
+  ],
   "summaryEn": "An invented product for tests. Pressed from roasted white sesame; nutty aroma, light colour.#Example #Cold Press",
   "urlEn": "main/Example-Grocer%27s-Corner/s/H9990003/Supermarket/Supermarket/Rice-%26-Cooking-Oil/Cooking-Oil/Sesame-Oil/Example-Cold-Pressed-Sesame-Oil-250ml-DryGoods/p/H9990003_S_310000001"
  }

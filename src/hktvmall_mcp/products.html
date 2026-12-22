@@ -267,6 +267,10 @@
     if (money(p.list_price)) price.append(el("span", "was", money(p.list_price)));
     if (perUnit(p.price_per_unit)) price.append(el("span", "unit", perUnit(p.price_per_unit)));
     if (price.childNodes.length) b.append(price);
+    if (typeof p.deal === "string" && p.deal) b.append(el("div", "facts deal", p.deal));
+    const others = (Array.isArray(p.other_supermarkets) ? p.other_supermarkets : [])
+      .filter((o) => o && typeof o.store === "string" && money(o.price)).map((o) => o.store + " " + money(o.price) + (typeof o.recorded === "string" ? " (" + o.recorded + ")" : ""));
+    if (others.length) b.append(el("div", "facts", others.join(" · ")));
     const facts = [];
     if (typeof p.rating === "number" && p.review_count) {
       const r = el("span");

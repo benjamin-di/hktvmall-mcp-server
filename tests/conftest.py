@@ -152,6 +152,8 @@ class FakeSite:
         self.checkout_warnings: list = []
         self.review_pages: dict = {}
         self.search_up = True
+        self.failing: set[str] = set()  # queries HKTVmall fails even after the retries
+        self.lookup_fails = False
         self.order_entries: dict[str, list] = {}
 
     @contextmanager
@@ -169,19 +171,25 @@ class FakeSite:
         return self.review_pages
 
     def lookup(self, ids):
+        if self.lookup_fails:
+            raise HktvError("upstream_error", log_detail="product lookup failed")
         return {i: self.products[i] for i in ids if i in self.products}
 
     def search(self, queries):
         self.searches.append(queries)
         out = []
         for q in queries:
+            if q.get("q") in self.failing:
+                out.append({"total": 0, "hits": [], "failed": True})
+                continue
             if q.get("codes"):
                 hits = [self.products[c] for c in q["codes"] if c in self.products]
+                hits = [p for p in hits if q["q"].lower() in p["nameEn"].lower()]
             else:
                 hits = [p for p in self.products.values() if q["q"].lower() in p["nameEn"].lower()]
                 if q.get("zone") == "supermarket":
                     hits = [p for p in hits if not p.get("not_supermarket")]
-            out.append({"total": len(hits), "hits": hits[: q.get("limit", 3)]})
+            out.append({"total": len(hits), "hits": hits[: q.get("limit", 3)], "failed": False})
         return out
 
 

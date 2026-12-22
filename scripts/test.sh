@@ -21,8 +21,8 @@ finish() {
 }
 trap finish EXIT
 printf 'Evidence: %s\n' "$invocation"
-.venv/bin/ruff check src tests scripts
-.venv/bin/ruff format --check src tests scripts
+.venv/bin/ruff check src tests scripts evals
+.venv/bin/ruff format --check src tests scripts evals
 # The images install the hash locks; they must be exactly uv.lock's runtime set (and plus the login extra).
 uv export --frozen --no-dev --no-emit-project --no-header --quiet -o "$invocation/requirements-runtime.lock"
 if ! diff -u requirements-runtime.lock "$invocation/requirements-runtime.lock"; then

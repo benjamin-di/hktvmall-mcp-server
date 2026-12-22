@@ -248,8 +248,9 @@ def update(site, changes: list[dict[str, Any]], confirmed: bool) -> dict[str, An
     with site.account() as acct:
         before_basket = view(acct.basket())
         before = quantities(before_basket)
-        products = site.lookup([c["id"] for c in changes])
         increases = [c["id"] for c in changes if c["quantity"] > before.get(c["id"], 0)]
+        # Lowering and removing lines need no product data, so they work while HKTVmall's search does not.
+        products = site.lookup(increases) if increases else {}
         if increases and not products and not site.search_works():
             # Search answering nothing at all is an outage, not "none of these are sold": change nothing.
             raise HktvError("upstream_error", log_detail="search empty during update")

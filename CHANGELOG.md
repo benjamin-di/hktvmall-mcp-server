@@ -3,6 +3,84 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.21.0] - 2026-12-22
+
+### Changed
+
+- Search looks for what the account bought before by itself, in the same request, and lists it in `bought_before` with `times_bought`. HKTVmall ranks most usual products far down, so marking and moving up what was among its best matches (0.20.0) rarely found them. Both lists together stay within 100 products per call. `products` keeps HKTVmall's order.
+- Order pages already read are reused while the order list is unchanged, so `hktv_usual_items` and `hktv_recent_orders` do not read the whole list again for a repeated question.
+
+### Fixed
+
+- Orders with the status `error`, checkouts that did not go through, no longer count as purchases in `hktv_usual_items`.
+- An order that completed while the order list was being read could be counted twice and hide another one. The list is now read again, and a list that keeps moving is a retryable error.
+- An order list that comes incomplete is said in `notes` (`orders_missing`) instead of ending the history early without a word.
+- A malformed price list from HKTVmall costs the list price, not the whole search.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.20.0; saved files are unchanged.
+
+## [0.20.0] - 2026-12-22
+
+### Changed
+
+- `sort="unit_price"` compares products whose name or brand has every word asked for. When fewer than three of those can be compared it uses all matches and says so (`loose_match`), and a cheaper product never hides the one that was named. When nothing states a comparable size, the normal results are returned with a note (`not_compared`) instead of an empty list.
+- `hktv_usual_items` looks at the 60 newest orders by default (was 30).
+- The tool text for `confirmed` says the person must have named or agreed to the quantity or value.
+
+### Added
+
+- Search marks what the account bought before (`times_bought`) and lists it first when it fits what was asked. Only callers who may read the order history get this, only for the account signed in now; it uses orders already read and costs no request. Orders kept by an older version count after the next history call.
+- `hktv_usual_items` puts listings of one brand and pack size next to each other, says on how many orders any of them were (`orders_with_this_brand_and_pack`) and ranks by that, so a product bought from several sellers is not hidden. Each listing keeps its own counts.
+- `hktv_recent_orders` says when different products share an English title, because two flavours can differ in the Chinese name only.
+- `evals/`: 18 shopping conversations with a real model and a made-up shop, to run before a release.
+
+### Fixed
+
+- A search HKTVmall failed is asked again at once, then after 1 and 2.5 seconds: three retries instead of two, and usually faster.
+- A malformed pack size from HKTVmall costs the unit price, not the whole search.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.19.1; the order cache gains a digest of each order's account and whether it was cancelled, which older versions ignore.
+
+## [0.19.1] - 2026-12-22
+
+### Fixed
+
+- Move to signin-window 1.0: a sign-in is no longer lost when a reply is lost, or blocked when the server restarts during it.
+- The login service cancels a sign-in window that nobody has followed for two minutes, so a crash no longer blocks the next sign-in until the time limit.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with the previous version.
+
+## [0.19.0] - 2026-12-22
+
+### Added
+
+- `hktv_usual_items`: what the account keeps buying, worked out from its order history, with today's price and stock, times ordered, usual quantity and usual days between orders. It needs the same order-history permission as `hktv_recent_orders`.
+- `hktv_search` takes `sort="unit_price"`: the cheapest per 100 ml, 100 g or piece among up to 40 best matches of the same kind. `compared` says how many were compared.
+- Products carry running multi-buy offers (`deal`), units sold (`sold`) and HKTVmall's own price comparison with two other supermarkets (`cheaper_at` in search, `other_supermarkets` in product details and cards).
+- Unit prices for tablets, capsules, pods and sheets.
+
+### Fixed
+
+- A search HKTVmall failed to answer is no longer reported as "nothing found". Failed items are asked again, and one that keeps failing is marked `unavailable` with `total: null`. A failed product lookup now stops basket additions with a retryable error instead of rejecting them as `not_found`; removals and reductions still work.
+- `hktv_get_products` and `hktv_show_products` return `upstream_error` when HKTVmall's search is down, instead of listing every product in `not_found`.
+- The health check fails when search answers but finds nothing.
+- Products nobody has rated no longer show a rating of 0.
+- Descriptions and errors name other tools without the `hktv_` prefix, so they stay correct behind a gateway that renames tools.
+
+### Upgrade
+
+- Action required: None. Clients see the new tool and argument after refreshing their tool list.
+- Rollback: compatible with 0.18.2; saved sessions, account controls, budgets and order caches are unchanged.
+
 ## [0.18.2] - 2026-12-12
 
 ### Fixed

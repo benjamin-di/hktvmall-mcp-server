@@ -127,11 +127,14 @@ def test_order_numbers_are_validated_before_any_request():
     assert site.transport.calls == []
 
 
+NOTHING = {"success": True, "codeNumber": "KWS-200", "totalValue": 0, "hits": []}
+
+
 def test_search_sends_the_price_limit_to_hktvmall():
     acct, site = account({})
     sent = []
     site.search_key = "k"
-    site._post_search = lambda reqs: (sent.append(reqs), (200, json.dumps({"results": [{"hits": []}]})))[1]
+    site._post_search = lambda reqs: (sent.append(reqs), (200, json.dumps({"results": [NOTHING] * 2})))[1]
     site.search([{"q": "milk", "limit": 3, "max_price_cents": 1990}, {"q": "eggs", "limit": 3}])
     assert sent[0][0]["range"] == {"sellingPrice": "-19.9"} and "range" not in sent[0][1]
 
@@ -275,6 +278,10 @@ PACK_SIZES = {
     "27s": None, "2lb": None, "16oz": None, "Licensed Product": None, "Drained weight 100g": None,
     "1L x 500ml": None, "0ml": None, "6 x 2": None, "3 bags": None, "10pcs x 2 x 3": None, "12 cans": None,
     "1 Box": None, "Assorted": None,
+    "100Tablet": ("piece", 100), "60 capsules": ("piece", 60), "box of 30 tablets": ("piece", 30),
+    "3 boxes x 20 pods": ("piece", 60), "4 packs x 100 sheets": ("sheet", 400),
+    "10 rolls x 200 sheets": None, "25g (8pcs)": None, "(250ml) x 6": None, "6-pack (250ml)": None, "500g (250g)": None,
+    "(230g)": ("g", 230), "10 boxes": None, "1KG±": None,
 }  # fmt: skip
 
 
@@ -428,6 +435,8 @@ def test_one_field_name_one_shape_across_tool_outputs(service, site, clock):
     outputs = [
         service.search([Query(q="milk")], "supermarket", 3).model_dump(),
         service.products([h["code"] for h in hits]).model_dump(),
+        service.search([Query(q="eggs")], "supermarket", 3, "unit_price").model_dump(),
+        service.usual_items(5, 5, 1).model_dump(),
         cart.view(load("checkout.json")),
         views.reviews({"stat": load("review_stat.json"), "page": load("reviews.json")}, 3),
         views.slots(load("delivery_slots.json")["data"]),

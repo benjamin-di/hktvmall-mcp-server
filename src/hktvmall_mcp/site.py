@@ -11,6 +11,8 @@ Behaviour observed on the live site (docs/hktvmall-site.md):
 * order history (read-only): GET /hktv/en/ajax/getOrderList is JSON, five orders a page; an order's items are
   only in its page, /hktv/en/my-account/order/<number>, as ``var orderWithBatches = {...}`` (~2 MB of HTML;
   the same object carries the address and payment, which are never read).
+* search answers each query of a batch on its own: one that failed inside HKTVmall comes back with no hits,
+  ``success: false`` and ``codeNumber: "500"`` in an HTTP 200, and usually works when asked again seconds later.
 * search takes a price range as ``range: {"sellingPrice": "-19.9"}`` (inclusive), as HKTVmall's own client does.
 * delivery slots (read-only): the checkout reads its first address's ``zoneId`` from get_checkout_addresses and
   asks get_available_delivery_time_slots for that zone; only the zone is read from the address list.
@@ -24,6 +26,7 @@ from __future__ import annotations
 import http.client
 import http.cookiejar
 import json
+import logging
 import random
 import re
 import threading
@@ -39,6 +42,8 @@ from typing import Any
 from .errors import HktvError
 from .session import SessionStore
 from .state import StateStore
+
+log = logging.getLogger(__name__)
 
 BASE = "https://www.hktvmall.com"
 KWS = "https://keyword-search-server.hktvmall.com/api/search"
@@ -91,6 +96,10 @@ FIELDS = [
     "countryOfOriginEn",
     "imageLink",
     "urlEn",  # the canonical product page (links.product_url)
+    "subCat2NameEn",
+    "salesNumberStringEn",
+    "thresholdPromotionEn",
+    "kaPriceList",  # HKTVmall's own comparison with two other supermarkets
 ]
 # Looking products up by id (details, cards, basket checks, reviews) also reads the review key and the photo gallery;
 # search hits do not need them and a gallery is ~1 KB per hit.
@@ -100,6 +109,9 @@ MIN_INTERVAL, JITTER, QUEUE_WAIT = 0.35, 0.15, 30.0  # at most ~2 requests a sec
 # Serialization preserves account ordering without forcing callers to retry a busy batch.
 ACCOUNT_WAIT = 90.0
 MAX_BODY = 8 * 1024 * 1024
+# Before asking the failed queries of a search again. About a third of uncached requests fail as a whole, whatever
+# their size, and the next one usually works: the first retry only waits for the normal pacing.
+SEARCH_RETRY_WAITS = (0.0, 1.0, 2.5)
 TIMEOUT = 30
 
 
@@ -183,7 +195,31 @@ class Transport:
         return status, raw.decode("utf-8", "replace")
 
 
+def _is_product(source: Any) -> bool:
+    return isinstance(source, dict) and isinstance(source.get("code"), str) and bool(source["code"])
+
+
+def _answer(result: dict[str, Any]) -> dict[str, Any]:
+    """One query's answer. ``failed`` means HKTVmall did not answer it, which says nothing about what it sells: an
+    honest "nothing found" says success, KWS-200, a count of 0 and an empty list of hits, so anything less is none."""
+    total, hits = result.get("totalValue"), result.get("hits")
+    answered = (
+        result.get("success") is True
+        and result.get("codeNumber") == "KWS-200"
+        and type(total) is int
+        and isinstance(hits, list)
+        and total >= len(hits)
+        and (bool(hits) or total == 0)
+        and all(isinstance(h, dict) and _is_product(h.get("source")) for h in hits)
+    )
+    if not answered:
+        return {"total": 0, "hits": [], "failed": True}
+    return {"total": total, "hits": [h["source"] for h in hits], "failed": False}
+
+
 class Site:
+    _sleep = staticmethod(time.sleep)
+
     def __init__(self, transport: Transport, session: SessionStore, *, account_wait: float = ACCOUNT_WAIT) -> None:
         self.transport = transport
         self._account_wait = account_wait
@@ -224,6 +260,27 @@ class Site:
         self.search_key = key.group(1)
 
     def search(self, queries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Each query's ``{total, hits, failed}``. The queries HKTVmall failed are asked again, only those and once per
+        SEARCH_RETRY_WAITS; one still ``failed`` after that must never be reported as "nothing found"."""
+        out = self._search(queries)
+        for wait in SEARCH_RETRY_WAITS:
+            failed = [i for i, r in enumerate(out) if r["failed"]]
+            if not failed:
+                break
+            log.warning("search: HKTVmall failed %d of %d queries; asking again", len(failed), len(queries))
+            self._sleep(wait)
+            try:
+                again = self._search([queries[i] for i in failed])
+            except HktvError as err:
+                if len(failed) == len(queries):
+                    raise  # nothing was answered: the caller needs the reason (a pause, the budget, the network)
+                log.warning("search: asking again failed (%s); keeping the answers there are", err.code)
+                break
+            for i, r in zip(failed, again, strict=True):
+                out[i] = r
+        return out
+
+    def _search(self, queries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         self._ensure_key()
         reqs = []
         for q in queries:
@@ -250,16 +307,20 @@ class Site:
             self.search_key = ""
             self._ensure_key()
             status, text = self._post_search(reqs)
+        if status == 403:
+            self.transport.state.pause("search 403")
+            raise HktvError("blocked", log_detail="search 403")
+        if status >= 500:
+            raise HktvError("upstream_error", log_detail=f"search {status}")
+        if status != 200:
+            raise HktvError("schema_changed", log_detail=f"search {status}")
         try:
-            results = json.loads(text)["results"]
-            return [
-                {"total": r.get("totalValue", 0), "hits": [h["source"] for h in r.get("hits", [])]} for r in results
-            ]
+            answers = [_answer(r) for r in json.loads(text)["results"]]
         except (ValueError, KeyError, TypeError, AttributeError):
-            if status == 403:
-                self.transport.state.pause("search 403")
-                raise HktvError("blocked", log_detail="search 403") from None
-            raise HktvError("schema_changed", log_detail=f"search {status}") from None
+            raise HktvError("schema_changed", log_detail="search answer") from None
+        if len(answers) != len(queries):
+            raise HktvError("schema_changed", log_detail="search answered a different number of queries")
+        return answers
 
     def _post_search(self, reqs: list[dict[str, Any]]) -> tuple[int, str]:
         return self.transport.send(
@@ -281,7 +342,7 @@ class Site:
 
         A successful status alone cannot distinguish an empty result from unavailable search.
         """
-        return bool(self.search([{"q": PROBE_QUERY, "zone": "supermarket", "limit": 1}])[0]["total"])
+        return bool(self.search([{"q": PROBE_QUERY, "zone": "supermarket", "limit": 1}])[0]["hits"])
 
     @staticmethod
     def review_key(product_id: str, hit: dict[str, Any] | None) -> str:
@@ -322,7 +383,14 @@ class Site:
         if not ids:
             return {}
         res = self.search([{"q": "", "codes": ids, "limit": len(ids), "fields": LOOKUP_FIELDS}])[0]
-        return {h["code"]: h for h in res["hits"]}
+        if res["failed"]:
+            raise HktvError("upstream_error", log_detail="product lookup failed")
+        found = {h["code"]: h for h in res["hits"] if h["code"] in ids}
+        # An id is only "not sold" when every product HKTVmall counted is accounted for; a repeated, foreign or
+        # withheld one may have stood in for it.
+        if res["total"] != len(found) and any(i not in found for i in ids):
+            raise HktvError("upstream_error", log_detail="product lookup incomplete")
+        return found
 
     # -- the signed-in account --------------------------------------------------------------
 

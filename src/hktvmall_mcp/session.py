@@ -155,6 +155,16 @@ class SessionStore:
             held = self._usable()
             return held.generation, to_jar(held.cookies), held.user_agent
 
+    def identity(self, generation: int | None = None) -> str | None:
+        """Whose account this is, once HKTVmall has confirmed the sign-in; None while signed out, unproven or expired.
+        With ``generation``, only if that is still the session in use: a new sign-in may be someone else's."""
+        with self._lock:
+            if self._refresh() is not None or self._held is None or self._held.state != "live":
+                return None
+            if generation is not None and self._held.generation != generation:
+                return None
+            return self.expected_email.strip().casefold() if self.expected_email else None
+
     def needs_verification(self, generation: int) -> bool:
         """A newly adopted generation must prove signed-in before even a basket read (guests have carts)."""
         with self._lock:

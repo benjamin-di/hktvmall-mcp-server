@@ -12,16 +12,16 @@ from typing import Any
 
 NEXT_STEP: dict[str, str] = {
     "account_selection_needed": (
-        "No shopping account is selected. Call hktv_connect and give the person its link to choose their own "
+        "No shopping account is selected. Call the connect tool and give the person its link to choose their own "
         "account or one shared with them. Never choose for them."
     ),
     "shared_access_removed": (
-        "Access to the selected shared account was removed or changed. Call hktv_connect and give the person "
+        "Access to the selected shared account was removed or changed. Call the connect tool and give the person "
         "its link to choose an account. Do not fall back to another account."
     ),
     "account_changed": (
         "The shopping account or its access changed, or this update has no current account_context. Nothing "
-        "was changed by this request. Call hktv_get_cart, check whose basket it is, and reassess the requested "
+        "was changed by this request. Call get_cart, check whose basket it is, and reassess the requested "
         "changes before sending an update with its account_context."
     ),
     "history_not_shared": (
@@ -29,17 +29,17 @@ NEXT_STEP: dict[str, str] = {
         "connection owner can grant order-history access. Do not switch accounts to obtain it."
     ),
     "connection_disconnected": (
-        "Server access to this HKTVmall connection is stopped. Call hktv_connect and give the person its link to "
-        "reconnect."
+        "Server access to this HKTVmall connection is stopped. Call the connect tool and give the person "
+        "its link to reconnect."
     ),
     "invalid_argument": "Fix the arguments and call again.",
     "not_signed_in": (
-        "No HKTVmall account is connected yet; search still works. Call hktv_connect and give the person its link: "
+        "No HKTVmall account is connected yet; search still works. Call the connect tool and give the person its link: "
         "they connect their own HKTVmall account there, or ask a household member to share theirs."
     ),
     "session_expired": (
-        "HKTVmall ended the sign-in. Call hktv_connect and give the person its link to reconnect. Do not retry "
-        "until hktv_status shows signed_in."
+        "HKTVmall ended the sign-in. Call the connect tool and give the person its link to reconnect. Do not retry "
+        "until the status tool shows signed_in."
     ),
     "not_connected": (
         "This person has no access to HKTVmall here. Tell them; the administrator decides who has access. If you "
@@ -47,10 +47,10 @@ NEXT_STEP: dict[str, str] = {
     ),
     "owner_reconnect": (
         "{owner} shares their HKTVmall connection with this person, and it needs {owner} to reconnect it (they open "
-        "the link from hktv_connect). Tell the person to ask {owner}; there is nothing they can fix themselves."
+        "the link from the connect tool). Tell the person to ask {owner}; there is nothing they can fix themselves."
     ),
     "account_mismatch": (
-        "HKTVmall shows a different account than the one this connection was made with. Call hktv_connect and ask "
+        "HKTVmall shows a different account than the one this connection was made with. Call the connect tool and ask "
         "the person to reconnect; do not use the basket until then."
     ),
     "session_source_missing": (
@@ -58,11 +58,11 @@ NEXT_STEP: dict[str, str] = {
         "or unreadable. Tell the operator; there is nothing the person can fix."
     ),
     "session_source_invalid": (
-        "The saved HKTVmall session is invalid or belongs to another account. Call hktv_connect and ask the person "
+        "The saved HKTVmall session is invalid or belongs to another account. Call the connect tool and ask the person "
         "to sign in again, or the operator to check the session snapshot's configuration."
     ),
     "blocked": (
-        "HKTVmall pushed back. No HKTVmall calls until the pause ends (hktv_status shows when). Do not retry now."
+        "HKTVmall pushed back. No HKTVmall calls until the pause ends (the status tool shows when). Do not retry now."
     ),
     "budget_exhausted": "Today's HKTVmall request budget is spent. It resets at 00:00 Hong Kong time.",
     "busy": "Another HKTVmall request is still running. Retry in a few seconds.",
@@ -75,10 +75,10 @@ NEXT_STEP: dict[str, str] = {
     ),
     "basket_unreadable": (
         "The basket could not be read, even after the repair step. Ask the person to open the basket in the "
-        "HKTVmall app; do not change it from here until hktv_get_cart works again."
+        "HKTVmall app; do not change it from here until get_cart works again."
     ),
     "outcome_unknown": (
-        "A change was sent but the basket could not be read back. Call hktv_get_cart before anything else; "
+        "A change was sent but the basket could not be read back. Call get_cart before anything else; "
         "never repeat the change blindly."
     ),
     "internal_error": "hktvmall-mcp failed unexpectedly. Retry once; if it repeats, tell the operator.",

@@ -205,6 +205,8 @@ def run(argv=None):
         minutes=int(os.environ.get("HKTVMALL_LOGIN_MINUTES", "15")),
         xvfb=os.environ.get("HKTVMALL_LOGIN_XVFB", "Xvfb"),
         x11vnc=os.environ.get("HKTVMALL_LOGIN_X11VNC", "x11vnc"),
+        # The relay in the server follows every window; one nobody follows (a crash, a lost reply) frees its slot.
+        abandon_after=120,
     )
     app = build_app(
         windows,

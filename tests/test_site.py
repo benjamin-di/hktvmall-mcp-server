@@ -179,7 +179,9 @@ def public_site(answers):
 
 
 HOME_KEY = "<script>'keywordSearchServerApiKey' : \"k-%d\"</script>"
-KWS_OK = json.dumps({"results": [{"totalValue": 1, "hits": [{"source": {"code": "A"}}]}]})
+KWS_OK = json.dumps(
+    {"results": [{"success": True, "codeNumber": "KWS-200", "totalValue": 1, "hits": [{"source": {"code": "A"}}]}]}
+)
 
 
 def test_search_rereads_a_rotated_key_and_retries_once_before_pausing():

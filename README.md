@@ -44,7 +44,7 @@ real basket. **You pay yourself, on HKTVmall:** the server cannot place, pay for
      ```
 
 3. **Ask.** "Put milk, a dozen eggs and some bananas in my HKTVmall basket", "What did I order last month? Add the
-   same toilet paper again", "Which of these olive oils is cheapest per 100 ml?".
+   same toilet paper again", "What do I usually buy that I'm due for?", "Find the cheapest olive oil per 100 ml".
 
 These commands run the latest release from PyPI ([`hktvmall-mcp`](https://pypi.org/project/hktvmall-mcp/)); write
 `hktvmall-mcp==X.Y.Z` to stay on a release, or `--from git+https://github.com/benjamin-di/hktvmall-mcp-server` for the
@@ -54,14 +54,15 @@ latest code.
 
 | Tool | What it does |
 |---|---|
-| `hktv_search(queries[1..25], zone, per_query)` | The whole shopping list in one HKTVmall request; a few lean candidates per item (id, title, title_zh, brand, pack, price, availability, seller, delivery label such as "Next Day Delivery", `price_per_unit` per 100 ml, 100 g, roll or piece when the pack size is unambiguous, `review_count`, `url`). `max_price_cents` is sent to HKTVmall as a price range. Supermarket zone by default, widened per item when it has nothing; at most 100 products per call. |
-| `hktv_get_products(ids)` | Current price, stock, delivery, `price_per_unit`, `review_count`, `summary` (shelf life, packing), `origin`, `image` and `url`; `not_found` lists ids HKTVmall does not sell right now. |
+| `hktv_search(queries[1..25], zone, per_query, sort)` | The whole shopping list in one HKTVmall request; a few lean candidates per item (id, title, title_zh, brand, pack, price, availability, seller, delivery label such as "Next Day Delivery", `price_per_unit` per 100 ml, 100 g, 100 sheets, roll or piece when the pack size is unambiguous, `review_count`, `sold`, `availability` (`unknown` when HKTVmall sent no stock state), a running multi-buy `deal`, `cheaper_at` when another supermarket's recorded price is lower, `url`). `sort="unit_price"` finds the cheapest per unit among up to 40 best matches of the same kind (`compared` says how many). Too few products named as asked, or none with a clear size, is said in `notes`. `bought_before` lists what the account bought before that fits the words, wherever it ranks, with `times_bought` (completed orders). An item HKTVmall's search failed to answer is `unavailable`, never "not found". `max_price_cents` is sent to HKTVmall as a price range. Supermarket zone by default, widened per item when it has nothing; at most 100 products per call, past purchases included. |
+| `hktv_get_products(ids)` | Current price, stock, delivery, `price_per_unit`, `review_count`, `summary` (shelf life, packing), `other_supermarkets` (HKTVmall's own comparison with "Supermarket A" and "B", and the day it recorded each price), `origin`, `image` and `url`; `not_found` lists ids HKTVmall does not sell right now. |
 | `hktv_show_products(items[{id, note}] 1..12, title)` | The assistant's picks as product cards (photo gallery, price, unit price, rating, delivery, seller, the assistant's note, a link), drawn by clients that support MCP Apps (claude.ai, ChatGPT); other clients get the same data as text. |
 | `hktv_delivery_slots()` | HKTVmall's next delivery slots for your first address, the fee, `free_from` and the slot already chosen. You pick a slot at checkout. |
 | `hktv_reviews(id, limit 1..5, rating)` | Public reviews: average, count, breakdown by rating and recent comments; nothing about the reviewers. |
 | `hktv_get_cart()` | The basket as HKTVmall shows it: lines, delivery groups with fees and `amount_to_free_delivery`, totals (as HKTVmall's order summary computes them), `checkout_url`, and HKTVmall's checkout warnings in `notes`. |
 | `hktv_update_cart(changes[{id, quantity}], confirmed, account_context)` | Exact quantities (0 removes); each change's outcome (`applied`, `adjusted` with the reason such as `stock_limit`, or `rejected` with the reason such as `out_of_stock` or `store_closed`) is read back from HKTVmall. Raising a line above 15 or adding over HK$1,500 in one call changes nothing (`requires_buyer_review`) unless the person agreed (`confirmed`). People mode requires the latest basket's `account_context`. |
-| `hktv_recent_orders(limit 1..50, offset, items)` | Your order history, newest first: number, date, status, total, deliveries and the items (id, title, quantity, line total). Pages back through the whole history with `offset`. Read-only: never the address, payment or vouchers. Re-ordering goes through `hktv_update_cart`, line by line. |
+| `hktv_recent_orders(limit 1..50, offset, items)` | Your order history, newest first: number, date, status (`error`: it did not go through), total, deliveries and the items (id, title, quantity, line total). Pages back through the whole history with `offset`. `notes` says when different products share an English title. Read-only: never the address, payment or vouchers. Re-ordering goes through `hktv_update_cart`, line by line. |
+| `hktv_usual_items(limit 1..50, last_orders 2..100, min_orders)` | What you keep buying, the most usual brand and pack size first: today's price and stock with `history` (times ordered, usual quantity, last bought, usual days between orders, last price paid). Counts are per listing; listings of one brand and pack size come together, so the same product from several sellers is easy to add up. For "add my usual groceries" and "what am I running low on?". Reads at most 10 new order pages a call. |
 | `hktv_status(check)` | Sign-in state, today's budget, any pause and the latest unresolved error; on a server that hosts several people, `connection` says whose HKTVmall account calls use (`owner`, `shared`). `check=true` runs a cached health check against HKTVmall (for monitoring). |
 | `hktv_connect()` | The person's My connections link (`url`), where they connect, reconnect or share HKTVmall; on a local server, `how` tells them the login command. Starts nothing. |
 
@@ -101,7 +102,7 @@ container; `HKTVMALL_STATE_DIR` overrides it):
 | `session.json` | Your HKTVmall sign-in (cookies) and the browser identity it was made with. **Treat it like a password.** |
 | `browser/` | The sign-in window's browser profile, so HKTVmall recognises the browser next time. |
 | `state.json`, `shared.json` | Today's request budget, any pause, unresolved errors and health-check results. |
-| `orders.json` | The item lines of completed orders already read (id, title, quantity, line total), so the history loads quickly. |
+| `orders.json` | The item lines of completed orders already read (id, title, quantity, line total), a digest of the account they belong to, so the history loads quickly and search can mark what that account bought before. |
 | `people/<person>/` | On a server that hosts several people: each person's connection record (owner, whom they share with, disconnect state), encrypted session (`session.bin`), budget and order cache. |
 
 Nothing is sent anywhere except HKTVmall. Logs (stderr) never contain cookies, search terms or HKTVmall's error text;

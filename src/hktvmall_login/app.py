@@ -80,6 +80,8 @@ def serve() -> None:
         minutes=int(os.environ.get("HKTVMALL_LOGIN_MINUTES") or 15),
         xvfb=os.environ.get("HKTVMALL_LOGIN_XVFB") or "Xvfb",
         x11vnc=os.environ.get("HKTVMALL_LOGIN_X11VNC") or "x11vnc",
+        # The relay in the server follows every window; one nobody follows (a crash, a lost reply) frees its slot.
+        abandon_after=120,
     )
     novnc = Path(os.environ.get("HKTVMALL_LOGIN_NOVNC") or "/usr/share/novnc")
     app = build_app(windows, token=token, novnc_dir=novnc, direct_view=False, **renderer_options(build_app))

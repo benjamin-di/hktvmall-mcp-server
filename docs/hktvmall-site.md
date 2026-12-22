@@ -22,6 +22,18 @@ names the area, such as `orders_schema_changed`): compare with this page, fix `s
 - `POST https://keyword-search-server.hktvmall.com/api/search` with the `ApiKey` the home page embeds
   (`keywordSearchServerApiKey`), many queries per request, and `attributesToRetrieve` (20 queries: 1.35 MB → 98 KB,
   0.14 s). It needs a browser User-Agent.
+- **Each query of a batch succeeds or fails on its own.** A failed one has `success: false`, `codeNumber: "500"`,
+  `totalValue: 0` and no `hits`, inside an HTTP 200 whose top level says `Success`; one, several or all of a batch can
+  fail. An honest "nothing found" has `success: true`, `KWS-200`, `totalValue: 0` and an empty `hits` list; anything less
+  counts as failed. It hits only queries HKTVmall has not cached (`took` above 0), about a third of requests, usually as
+  a whole and whatever their size; asking again at once usually works.
+- `thresholdPromotionEn` is the running "buy X, get Y" offer (`name`, `startTime`, `endTime` in ms).
+  `perfectPartnerPromotionEn` (redeem extra items at a price) is on most products and is not read.
+- `kaPriceList` is HKTVmall's price comparison: `PP` and `WE` are what the product page labels "Mart A" and "Mart B"
+  ("Supermarket A/B Online Stores": regular prices, without flash or member offers). `DOWNSTAIRS_MARKET` is a price for
+  similar, not identical, products and is not used. `recordDate` is `dd/mm/yyyy`.
+- `subCat2NameEn` is the shelf ("Milk & Soy Milk"). An `averageRating` of 0.0 with no reviews means "not rated".
+- `filter.code` with a list of ids and a `keyword` searches only among those products (300 ids and 11 queries: 1 s).
 - English search is weaker than Chinese ("firm tofu" finds tofu cat litter; 硬豆腐 finds tofu).
 - A price limit is `range: {"sellingPrice": "-19.9"}` (inclusive, decimals), as HKTVmall's own client sends it.
   Unknown request keys are ignored silently; there is no price-sorted index.
@@ -72,6 +84,8 @@ names the area, such as `orders_schema_changed`): compare with this page, fix `s
 ## Orders
 
 - `GET /hktv/en/ajax/getOrderList` is JSON, five orders a page, processing and completed orders paged separately.
+- `statusDisplay: "error"` is a checkout that did not go through: it has a total and items, no deliveries, and often an
+  identical order placed later that did.
 - An order's items exist only on `/hktv/en/my-account/order/<number>` (about 2 MB of HTML) as
   `var orderWithBatches = {...}`: `entryPrice` is the line total paid (lines sum to the order total) and `FREE`
   marks a gift. The same object carries the address and payment, which the server never reads.

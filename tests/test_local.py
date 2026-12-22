@@ -195,7 +195,7 @@ def test_stdio_answers_on_stdout_and_logs_only_to_stderr(tmp_path):
         )
         assert event["level"] and event["component"]
     error = json.loads(replies[3]["result"]["content"][0]["text"])["error"]
-    assert error["code"] == "not_signed_in" and "hktv_connect" in error["next_step"]
+    assert error["code"] == "not_signed_in" and "the connect tool" in error["next_step"]
     assert error["action"] == "human_account_check"
 
 

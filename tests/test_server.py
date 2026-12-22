@@ -3,10 +3,12 @@
 import asyncio
 import json
 
+import pytest
 from fastmcp import Client
 
 from hktvmall_mcp import server
 from hktvmall_mcp.accounts import Accounts
+from hktvmall_mcp.errors import HktvError
 
 TOOLS = {
     "hktv_search",
@@ -15,6 +17,7 @@ TOOLS = {
     "hktv_get_cart",
     "hktv_update_cart",
     "hktv_recent_orders",
+    "hktv_usual_items",
     "hktv_delivery_slots",
     "hktv_reviews",
     "hktv_status",
@@ -318,8 +321,10 @@ def test_a_search_where_every_item_is_empty_says_so(service, site, caplog):
     r = service.search([Query(q="toilet paper")], "supermarket", 3)
     assert r.notes and r.notes[0]["code"] == "search_empty" and "retry" in r.notes[0]["text"]
     assert "came back empty and so did the probe" in caplog.text
-    p = service.products(["EGG"])
-    assert p.not_found == ["EGG"] and p.notes[0]["code"] == "search_empty"
+    for read in (lambda: service.products(["EGG"]), lambda: service.show([server.Pick(id="EGG")], None)):
+        with pytest.raises(HktvError) as err:  # not_found would say it is not sold
+            read()
+        assert err.value.code == "upstream_error"
 
 
 def test_a_successful_keepalive_leaves_a_new_generation_due_at_once(service, clock):

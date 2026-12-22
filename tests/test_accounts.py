@@ -220,7 +220,11 @@ def test_cookies_hktvmall_replaces_are_kept_unless_a_newer_login_won(accounts, k
 def test_a_person_without_a_connection_is_monitored_as_a_guest(accounts, monkeypatch):
     service = accounts.resolve(BEARER_CLIENT, person="monitor-owner")
     searched = []
-    monkeypatch.setattr(service.site, "search", lambda queries: searched.append(queries) or [{"hits": [], "total": 0}])
+    monkeypatch.setattr(
+        service.site,
+        "search",
+        lambda queries: searched.append(queries) or [{"hits": [{"code": "MILK"}], "total": 9, "failed": False}],
+    )
     monkeypatch.setattr(service, "reviews", lambda *args: {"reviews": []})
     canary = service.status(True)["canary"]
     assert canary["ok"] is True and canary["guest"] is True and canary["deep"]["ok"] is True

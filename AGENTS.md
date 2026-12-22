@@ -29,6 +29,13 @@ HKTVmall's responses, with invented values.
 - Live checks against HKTVmall: a guest session where it suffices, otherwise only your own account; a handful of
   paced requests, never lists (out of scope), and nothing they return is committed.
 
+## Test conversations
+
+`evals/` sends shopping requests to a real model with this server's tools and a made-up shop
+([evals/README.md](evals/README.md)). Run `uv run python evals/run.py` before a release that changes a tool, a tool's text
+or a result; a new way to mislead a person gets a case. It costs model calls, so it is not part of `make check`, which
+only checks that the shop still works.
+
 ## Releases
 
 A `vX.Y.Z` tag whose version matches `pyproject.toml` runs `.github/workflows/release.yml`: the tests, then both

@@ -119,6 +119,28 @@ def test_contexts_are_bound_to_the_caller_and_reconnect_epoch(accounts, shopping
     assert result["error"]["code"] == "account_changed" and sites["alex"].lines == {"EGG": 1}
 
 
+def test_search_marks_past_purchases_only_for_who_may_read_the_history(accounts, shopping):
+    _, call = shopping
+    line = {"id": "EGG", "title": "Egg", "quantity": 1, "line_total": None}
+    alex = accounts.get("alex")
+    alex.order_cache.put("H1", [line], "alex@example.com")
+    for service in (alex, accounts.get("sam")):
+        service.session.mark("live", service.session.checkout_client()[0])
+
+    def bought(person):
+        [row] = call(person, "hktv_search", queries=[{"q": "item"}])["results"]
+        return [p.get("times_bought") for p in row["products"]]
+
+    assert bought("alex") == [1] and bought("sam") == [None]  # each their own
+    accounts.share("alex", "sam", *control_of(accounts, "alex"))
+    choose(accounts, "sam", "alex")
+    assert bought("sam") == [None]  # shopping access alone says nothing about past purchases
+    grant = accounts.control("alex").read()["shares"]["sam"]["revision"]
+    accounts.share("alex", "sam", *control_of(accounts, "alex"), history=True, grant=grant)
+    choose(accounts, "sam", "alex")
+    assert bought("sam") == [1]
+
+
 def test_history_permission_is_checked_before_live_or_cached_order_data(accounts, shopping, monkeypatch):
     sites, call = shopping
     accounts.share("alex", "sam", *control_of(accounts, "alex"))
@@ -130,6 +152,7 @@ def test_history_permission_is_checked_before_live_or_cached_order_data(accounts
     for items in (True, False):
         result = call("sam", "hktv_recent_orders", items=items)
         assert result["error"]["code"] == "history_not_shared"
+    assert call("sam", "hktv_usual_items")["error"]["code"] == "history_not_shared"
     assert call("sam", "hktv_status", check=True)["error"]["code"] == "history_not_shared"
     assert cached == [] and not sites["alex"].calls
     grant = accounts.control("alex").read()["shares"]["sam"]["revision"]
@@ -138,6 +161,7 @@ def test_history_permission_is_checked_before_live_or_cached_order_data(accounts
     choose(accounts, "sam", "alex")
     sites["alex"].orders["completed"] = []
     assert call("sam", "hktv_recent_orders")["orders"] == []
+    assert call("sam", "hktv_usual_items")["products"] == []
     assert ("order_list", 0, 0) in sites["alex"].calls
 
 
