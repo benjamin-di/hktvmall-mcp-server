@@ -3,6 +3,22 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.22.7] - 2026-12-26
+
+### Changed
+
+- Add Codex setup, guest verification and bilingual shopping examples to the quick start. Keep advanced configuration available on demand.
+
+### Fixed
+
+- Give local users the complete uvx sign-in command when a session is missing or expires. Detect a missing login extra before opening a browser profile.
+- Direct users of an external session snapshot to the program that manages their sign-in.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 0.22.6. Saved sessions and server configuration are unchanged.
+
 ## [0.22.6] - 2026-12-26
 
 ### Changed

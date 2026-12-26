@@ -18,6 +18,12 @@
 claude mcp add hktvmall -- uvx hktvmall-mcp
 ```
 
+**Codex CLI** — 在終端機執行以下指令。
+
+```sh
+codex mcp add hktvmall-local -- uvx hktvmall-mcp
+```
+
 <details>
 <summary>Claude Desktop 及 Cursor、VS Code 手動設定</summary>
 
@@ -46,23 +52,34 @@ Claude Desktop 和 Cursor 均使用以下設定。如果已有 `mcpServers`，�
 
 ### 試試搜尋
 
+在終端機執行 `uvx hktvmall-mcp status` 可查看版本及本機登入狀態。首次使用時，`"signed_in": false` 屬正常。這個指令不會連線到 HKTVmall。要測試連線，請在 AI 助手中試問以下問題。
+
 > 幫我喺 HKTVmall 搵燕麥奶，比較每 100 毫升嘅價錢，列出包裝容量同產品連結。一次買四盒抵幾多？
 
 <img src="docs/oat-milk.png" width="470" alt="示例中每公升一盒售 20 港元，四盒裝售 60 港元，較逐盒買慳 20 港元。">
 
 例子中的貨品和價錢均屬虛構。四盒裝每 100 毫升售 1.50 港元，單盒裝則售 2 港元。支援 MCP Apps 的應用程式可以顯示產品卡，其他應用程式會以文字顯示資料。
 
+**比較每卷價錢**
+
+> 用「廁紙」同「toilet paper」喺 HKTVmall 搜尋。喺搵到嘅貨品入面，邊款平均每卷最平？列出每包有幾多卷同產品連結。
+
 每次最多可搜尋 25 樣貨品。如果英文搜尋結果不合適，可以改用中文，例如搜尋「硬豆腐」。
 
 ## 登入後使用購物車及查閱訂單
 
-在同一部電腦安裝 Google Chrome，然後執行以下指令。也可以[使用 Chromium（英文）](https://github.com/benjamin-di/hktvmall-mcp-server#signing-in)。
+在同一部電腦安裝 Google Chrome，然後在終端機（Windows 請用 PowerShell）執行以下指令。也可以[使用 Chromium（英文）](https://github.com/benjamin-di/hktvmall-mcp-server#signing-in)。
 
 ```sh
-uvx --from "hktvmall-mcp[login]" hktvmall-mcp login
+uvx --from 'hktvmall-mcp[login]' hktvmall-mcp login
 ```
 
 請親自在 HKTVmall 的網頁登入。儲存登入狀態後，視窗會自動關閉。
+本機狀態可能仍顯示 `unverified` 及 `"signed_in": false`。登入後，可以叫助手「列出購物車入面嘅貨品，唔好改動」，確認連線是否正常。
+
+**按購物紀錄列出補貨清單**
+
+> 我平時買開嘅日用品，邊啲可能就快用完？同上次買同款同包裝嘅價錢比，邊啲平咗？先列清單，暫時唔好郁購物車。
 
 **以下數量純屬示例。** 登入後，助手會更改你真正的購物車。
 

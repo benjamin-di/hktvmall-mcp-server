@@ -40,7 +40,7 @@ from . import __version__, cart, deals, links, orders, units, usual, views
 from .accounts import DEFAULT, Accounts, AccountTransport, _tag, mask_email
 from .auth import require_bearer
 from .build_identity import BUILD
-from .config import Settings
+from .config import LOGIN_COMMAND, Settings
 from .errors import AGENT_INPUT_CODES, SIGN_IN_CODES, HktvError
 from .logs import ToolCallLog
 from .session import LocalSession, SessionStore
@@ -1210,6 +1210,7 @@ def create_server(
         """Sign-in state (signed_in, generation, last keep-alive, token expiry), today's request budget, any
         pause after HKTVmall pushed back, and last_error: the newest failure no later success has cleared
         (with its tool), else null. connection names whose HKTVmall account calls use (owner, shared);
+        a newly saved session may show unverified and signed_in=false until the first account read.
         connection_health, when present, is the snapshot custodian's sign_in_needed or check_needed. check=true
         adds the cached canary, including an order-history probe; shared connections need history permission."""
 
@@ -1229,10 +1230,10 @@ def create_server(
 
     @mcp.tool(title="Sign-in link", annotations=LINK)
     async def hktv_connect() -> dict[str, Any]:
-        """The person's My connections link, where they connect their own HKTVmall account, reconnect it, share it
-        with their household or stop using one shared with them. Give the person the url and nothing else; asking
-        for it starts, replaces and cancels nothing. Use it when a tool says not_signed_in, session_expired or
-        connection_disconnected, or when the person asks to connect HKTVmall."""
+        """Get sign-in instructions when asked to connect or after not_signed_in, session_expired or
+        connection_disconnected. Give the person only the returned url (My connections for sign-in, reconnecting
+        and household sharing). If url is null, show the how field. Never run a sign-in command for them.
+        Asking for instructions starts, replaces and cancels nothing."""
         if accounts.people and settings.public_url and mcp.connections is not None:
             return {"url": settings.public_url + "/", "expires_at": None}
         if accounts.people:
@@ -1241,12 +1242,11 @@ def create_server(
                 "expires_at": None,
                 "how": "This server has no My connections page. Tell the person to ask the administrator.",
             }
-        return {
-            "url": None,
-            "expires_at": None,
-            "how": "Run `hktvmall-mcp login` on the computer this server runs on and sign in to HKTVmall in the "
-            "window that opens.",
-        }
+        if settings.snapshot_path is not None:
+            how = "Sign in with the program that publishes this server's session snapshot."
+        else:
+            how = f"Run `{LOGIN_COMMAND}` on the computer running this server. Sign in to HKTVmall in the window."
+        return {"url": None, "expires_at": None, "how": how}
 
     return mcp
 

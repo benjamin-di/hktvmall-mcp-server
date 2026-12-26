@@ -22,6 +22,12 @@ Review the command `uvx hktvmall-mcp` in your editor before accepting. The first
 claude mcp add hktvmall -- uvx hktvmall-mcp
 ```
 
+**Codex CLI** — run in a terminal.
+
+```sh
+codex mcp add hktvmall-local -- uvx hktvmall-mcp
+```
+
 <details>
 <summary>Claude Desktop and manual setup for Cursor or VS Code</summary>
 
@@ -53,6 +59,10 @@ The local setup above uses stdio.
 
 ### Try a search
 
+Run `uvx hktvmall-mcp status` in a terminal to check the version and local sign-in state.
+`"signed_in": false` is normal on a fresh install. This check stays on your computer.
+To test the connection, ask your assistant for a comparison with product links.
+
 > Compare oat milk on HKTVmall by price per 100 ml. Show me the packs and links. Is the four-pack worth it?
 >
 > 幫我格吓價，燕麥奶每 100 毫升幾錢？一次買四盒抵幾多？
@@ -62,6 +72,11 @@ The local setup above uses stdio.
 *Illustrative prices and products. Four litres cost HK$60 in a pack or HK$80 as singles.
 Clients with MCP Apps support can show cards. Other clients get text.*
 
+**Compare prices per roll**
+
+> Search HKTVmall for both “廁紙” and “toilet paper”. Which of the results costs least per roll?
+> Show the roll counts and product links.
+
 Search for up to 25 items at once. If the results look off, try the Chinese product name, such as 硬豆腐 for firm tofu.
 
 The local examples use [`hktvmall-mcp` on PyPI](https://pypi.org/project/hktvmall-mcp/).
@@ -70,14 +85,20 @@ to run the latest source.
 
 ### Optional sign-in for your basket and order history
 
-On the same computer with Google Chrome installed, run the login command. [Chromium instructions](#signing-in) are below.
+On the same computer with Google Chrome installed, run this in a terminal (PowerShell on Windows).
+[Chromium instructions](#signing-in) are below.
 
 ```sh
-uvx --from "hktvmall-mcp[login]" hktvmall-mcp login
+uvx --from 'hktvmall-mcp[login]' hktvmall-mcp login
 ```
 
 Sign in directly on HKTVmall's page. The window closes when the session is saved.
 [Check what is stored and shared](#privacy) before using account features.
+
+**Plan a restock from past orders**
+
+> Which of my usual groceries might be running low? For the same products and pack sizes,
+> show what costs less than I paid last time. Make a list and leave my basket unchanged.
 
 **Example with invented quantities** — basket edits affect your real account.
 
@@ -139,15 +160,16 @@ before giving anyone else access.
 
 ## Signing in
 
-`hktvmall-mcp login` opens HKTVmall's login page in your installed Google Chrome, using a separate profile in the
-state folder. You do every step yourself; nothing is clicked or typed for you. When HKTVmall's own home page says you
+The [login command](#optional-sign-in-for-your-basket-and-order-history) opens HKTVmall's login page in Google Chrome
+using a separate profile in the state folder. You do every step yourself; nothing is clicked or typed for you. When HKTVmall's own home page says you
 are signed in, the session is saved and the window closes. A running server picks up the new session with its next
 call.
 
-- No Chrome? Run `uvx --from "hktvmall-mcp[login]" patchright install chromium`, then
-  `uvx --from "hktvmall-mcp[login]" hktvmall-mcp login --browser chromium`.
+- No Chrome? Run `uvx --from 'hktvmall-mcp[login]' patchright install chromium`, then
+  `uvx --from 'hktvmall-mcp[login]' hktvmall-mcp login --browser chromium`.
 - HKTVmall decides how long a session lasts. When it ends, tools return `session_expired`: sign in again.
-- `hktvmall-mcp status` shows whether the saved session is signed in, without asking HKTVmall anything.
+- `uvx hktvmall-mcp status` reads local state only. A saved session can show `unverified` and `"signed_in": false`.
+  After signing in, ask your assistant to show your basket to verify the connection without changing anything.
 
 ## Tools
 
@@ -190,7 +212,7 @@ token private. This example binds only to localhost and expects a strong random 
 docker run -d --name hktvmall-mcp -p 127.0.0.1:8000:8000 \
   -e MCP_BEARER_TOKEN \
   -v hktvmall-state:/state \
-  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.6
+  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.7
 ```
 
 or `MCP_BEARER_TOKEN=... uvx hktvmall-mcp serve --port 8000`.
@@ -200,8 +222,9 @@ HTTPS reverse proxy to reach it from outside. In a private single-account setup,
 (`Authorization: Bearer <token>`) grants that account's complete backend access. For hosted/shared use, keep it
 server-only in an authenticating gateway; clients authenticate to the gateway separately as described below.
 
-Basket and history tools need a signed-in session in the server’s state folder. Sign in with `hktvmall-mcp login` on a computer with
-a screen in the same network and copy that computer's `session.json` into the server's state folder (the volume
+Basket and history tools need a signed-in session in the server’s state folder.
+Use the [login command](#optional-sign-in-for-your-basket-and-order-history) on a computer with a screen
+on the same network and copy that computer's `session.json` into the server's state folder (the volume
 above); the server adopts it on its next call. HKTVmall decides how long a session lasts; if it ends sooner on the
 server, sign in again the same way.
 
@@ -321,6 +344,9 @@ unfinished. The server's `HKTVMALL_LOGIN_URL` names it by host and port, such as
 
 ### Session snapshot (for operators)
 
+<details>
+<summary>Use a session published by another program</summary>
+
 Instead of its own `session.json`, the default account can read a session that another program keeps signed in and
 publishes as a file: set `HKTVMALL_SESSION_SNAPSHOT` (an absolute path, mounted read-only) and
 `HKTVMALL_EXPECTED_EMAIL` (the account it must belong to). The server never writes it; it adopts a file only when
@@ -337,7 +363,12 @@ each generation. The file is JSON, at most 512 KiB:
 `expires` is Unix seconds or null; it must contain a `JSESSIONID` for `www.hktvmall.com`. Symlinks, files that are
 not regular files and timestamps in the future are rejected. `session.json` uses the same format.
 
+</details>
+
 ## Configuration
+
+<details>
+<summary>Environment variables and defaults</summary>
 
 | Variable | Default | |
 |---|---|---|
@@ -358,6 +389,8 @@ not regular files and timestamps in the future are rejected. `session.json` uses
 | `HKTVMALL_LOGIN_URL`, `HKTVMALL_LOGIN_TOKEN` | unset | the login browser service (`http://host:port` on a private network) and its bearer |
 | `LOG_LEVEL` | INFO | |
 
+</details>
+
 ## Troubleshooting
 
 Product cards show the installed HKTVmall version and a shortened source revision in their footer; the full revision
@@ -373,9 +406,9 @@ messages and writes diagnostics to stderr.
 | `shared_access_removed` | The selected shared grant was removed or changed; choose an available account. |
 | `account_changed` | No changes were sent. Re-read the basket and reassess the request using its new `account_context`. |
 | `history_not_shared` | The selected shared account permits shopping but not order history; only its owner can grant that access. |
-| `not_signed_in` | Nothing connected yet: open the `hktv_connect` link (on a local server, run `hktvmall-mcp login`), or ask a household member to share their connection. |
+| `not_signed_in` | For local use, [sign in](#optional-sign-in-for-your-basket-and-order-history). On a shared server, open the `hktv_connect` link to connect or choose a shared account. |
 | `connection_disconnected` | Server access was deliberately stopped; reconnect on My connections. |
-| `session_expired` | HKTVmall ended the sign-in: reconnect on My connections, or run `hktvmall-mcp login` again locally (a snapshot needs a newer generation). |
+| `session_expired` | For local use, [sign in again](#optional-sign-in-for-your-basket-and-order-history). On a shared server, reconnect on My connections. An external snapshot needs a newer generation. |
 | `owner_reconnect` | The connection is shared with you and its owner, named in the message, must reconnect it. |
 | `not_connected` | The gateway did not name a person this server accepts; the administrator decides who has access. |
 | `account_mismatch` | HKTVmall shows a different account than the saved one: sign in again. |

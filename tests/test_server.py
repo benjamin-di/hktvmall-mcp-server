@@ -49,13 +49,14 @@ def test_tool_contracts(service):
         assert tools[name].output_schema and tools[name].output_schema.get("additionalProperties") is not False
 
 
-def test_local_connect_tells_the_person_the_login_command(service):
+def test_snapshot_connect_defers_to_the_program_that_owns_sign_in(service):
     async def go():
         async with Client(server.create_server(service)) as c:
             return (await c.call_tool("hktv_connect", {})).structured_content
 
     link = run(go())
-    assert link["url"] is None and link["expires_at"] is None and "hktvmall-mcp login" in link["how"]
+    assert link["url"] is None and link["expires_at"] is None
+    assert "snapshot" in link["how"] and "hktvmall-mcp login" not in link["how"]
 
 
 def test_search_batches_widens_and_prices(service, site):

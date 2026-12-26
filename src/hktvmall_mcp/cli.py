@@ -19,7 +19,7 @@ import sys
 import urllib.request
 
 from . import __version__
-from .config import ConfigError, Settings
+from .config import CHROMIUM_INSTALL, LOGIN_COMMAND, ConfigError, Settings
 from .logs import SafeParser, diagnostic, setup
 
 
@@ -52,7 +52,7 @@ def command(argv: list[str] | None = None) -> int:
         "--browser",
         choices=("chrome", "chromium"),
         default="chrome",
-        help="your installed Google Chrome (default) or the Chromium that `patchright install chromium` adds",
+        help=f"your installed Google Chrome (default) or Chromium installed with `{CHROMIUM_INSTALL}`",
     )
     commands.add_parser("logout", help="delete the saved session")
     commands.add_parser("status", help="show the saved session and today's budget")
@@ -110,13 +110,15 @@ def _own_session(settings: Settings) -> bool:
 def _login(settings: Settings, browser: str) -> int:
     if not _own_session(settings):
         return 2
+    chromium_login = f"{LOGIN_COMMAND} --browser chromium"
     try:
+        # The window imports Patchright lazily. Check before creating a browser profile.
+        import patchright.async_api  # noqa: F401
+
         from hktvmall_login.window import WindowClosed, sign_in
     except ImportError:
-        diagnostic(
-            "hktvmall-mcp: signing in needs the browser extra: install hktvmall-mcp with its [login] extra, as the\n"
-            "README's Quick start shows (in a checkout: uv run --extra login hktvmall-mcp login)."
-        )
+        command = chromium_login if browser == "chromium" else LOGIN_COMMAND
+        diagnostic(f"Signing in needs the login extra. Run `{command}`.")
         return 2
     from .session import LocalSession
     from .snapshot import SnapshotError
@@ -131,10 +133,8 @@ def _login(settings: Settings, browser: str) -> int:
         return 1
     except Exception as exc:  # patchright reports a missing browser as a plain Error
         diagnostic(f"hktvmall-mcp: the browser could not start ({type(exc).__name__}).")
-        if browser == "chrome":
-            diagnostic("Install Google Chrome, or use --browser chromium after `patchright install chromium`.")
-        else:
-            diagnostic("Run `patchright install chromium` first.")
+        alternative = "Install Google Chrome, or use Chromium. " if browser == "chrome" else ""
+        diagnostic(f"{alternative}For Chromium, run `{CHROMIUM_INSTALL}` and then `{chromium_login}`.")
         return 1
     try:
         generation = LocalSession(settings.session_path).write(result["email"], result["user_agent"], result["cookies"])

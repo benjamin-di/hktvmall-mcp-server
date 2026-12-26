@@ -30,16 +30,16 @@ NEXT_STEP: dict[str, str] = {
     ),
     "connection_disconnected": (
         "Server access to this HKTVmall connection is stopped. Call the connect tool and give the person "
-        "its link to reconnect."
+        "its url or, if null, the instructions in how."
     ),
     "invalid_argument": "Fix the arguments and call again.",
     "not_signed_in": (
-        "No HKTVmall account is connected yet; search still works. Call the connect tool and give the person its link: "
-        "they connect their own HKTVmall account there, or ask a household member to share theirs."
+        "No HKTVmall account is connected yet. Search still works. Call the connect tool and give the person "
+        "its url or, if null, the instructions in how."
     ),
     "session_expired": (
-        "HKTVmall ended the sign-in. Call the connect tool and give the person its link to reconnect. Do not retry "
-        "until the status tool shows signed_in."
+        "HKTVmall ended the sign-in. Call the connect tool and give the person its url or, if null, "
+        "the instructions in how. Wait for them to confirm sign-in, then read the basket before any edits."
     ),
     "not_connected": (
         "This person has no access to HKTVmall here. Tell them; the administrator decides who has access. If you "

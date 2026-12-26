@@ -6,6 +6,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -120,6 +121,21 @@ def test_status_logout_login_and_serve_from_the_command_line(tmp_path, monkeypat
     assert "HKTVMALL_SESSION_SNAPSHOT" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("args", [[], ["--browser", "chromium"]])
+def test_login_without_extra_gives_a_runnable_command_before_opening_a_profile(tmp_path, monkeypatch, capsys, args):
+    monkeypatch.setenv("HKTVMALL_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("HKTVMALL_SESSION_SNAPSHOT", raising=False)
+    monkeypatch.delenv("HKTVMALL_EXPECTED_EMAIL", raising=False)
+    monkeypatch.setitem(sys.modules, "patchright.async_api", None)
+    assert cli.main(["login", *args]) == 2
+    output = capsys.readouterr()
+    assert not output.out and not (tmp_path / "browser").exists()
+    # The command must also be copyable from the raw JSON line printed in a terminal.
+    command = json.loads(output.err)["msg"].split("`")[1]
+    assert command in output.err
+    assert shlex.split(command) == ["uvx", "--from", "hktvmall-mcp[login]", "hktvmall-mcp", "login", *args]
+
+
 def test_http_serves_without_an_access_log(tmp_path, monkeypatch):
     from fastmcp import FastMCP
 
@@ -152,6 +168,7 @@ def test_stdio_answers_on_stdout_and_logs_only_to_stderr(tmp_path):
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "hktv_get_cart", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hktv_connect", "arguments": {}}},
     ]
     process = subprocess.Popen(
         [sys.executable, "-m", "hktvmall_mcp"],
@@ -197,6 +214,9 @@ def test_stdio_answers_on_stdout_and_logs_only_to_stderr(tmp_path):
     error = json.loads(replies[3]["result"]["content"][0]["text"])["error"]
     assert error["code"] == "not_signed_in" and "the connect tool" in error["next_step"]
     assert error["action"] == "human_account_check"
+    link = replies[4]["result"]["structuredContent"]
+    assert link["url"] is None and link["expires_at"] is None
+    assert "uvx --from 'hktvmall-mcp[login]' hktvmall-mcp login" in link["how"]
 
 
 def _cookie(name: str, value: str) -> http.cookiejar.Cookie:

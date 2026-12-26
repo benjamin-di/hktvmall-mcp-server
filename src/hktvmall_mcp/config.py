@@ -16,6 +16,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+LOGIN_COMMAND = "uvx --from 'hktvmall-mcp[login]' hktvmall-mcp login"
+CHROMIUM_INSTALL = "uvx --from 'hktvmall-mcp[login]' patchright install chromium"
+
 RETIRED = (
     "HKTVMALL_CONNECTIONS_ACCOUNTS_FILE",
     "HKTVMALL_CONNECTIONS_MANAGERS_FILE",
