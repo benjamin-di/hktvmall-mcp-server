@@ -3,6 +3,17 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.22.6] - 2026-12-26
+
+### Changed
+
+- Explain how the account owner signs in on a shared server and what sharing a basket allows.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with v0.22.5. No runtime changes.
+
 ## [0.22.5] - 2026-12-26
 
 ### Changed

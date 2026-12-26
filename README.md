@@ -190,7 +190,7 @@ token private. This example binds only to localhost and expects a strong random 
 docker run -d --name hktvmall-mcp -p 127.0.0.1:8000:8000 \
   -e MCP_BEARER_TOKEN \
   -v hktvmall-state:/state \
-  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.5
+  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.6
 ```
 
 or `MCP_BEARER_TOKEN=... uvx hktvmall-mcp serve --port 8000`.
@@ -206,6 +206,10 @@ above); the server adopts it on its next call. HKTVmall decides how long a sessi
 server, sign in again the same way.
 
 ### Hosting several people
+
+Each account owner uses [signin-window](https://github.com/benjamin-di/signin-window) to
+sign in to HKTVmall in a browser on the server. Sharing a basket lets someone shop with you.
+Only the owner can reconnect or disconnect the account.
 
 <details>
 <summary>Gateway setup, sign-in, household sharing and upgrades</summary>
@@ -300,10 +304,9 @@ Releases before 0.14 read operator account and manager maps (`HKTVMALL_CONNECTIO
 `HKTVMALL_CONNECTIONS_MANAGERS_FILE`) and a default-account browser backend (`HKTVMALL_DEFAULT_LOGIN_URL`); these
 settings now refuse startup, and images before 0.14 are not rollback targets once people have records.
 
-Pasting works in the login window: Ctrl+V (Cmd+V on a Mac) types the clipboard's text into HKTVmall's page, so a
-password manager's copy can be used (a small add-on to noVNC's viewer from
-[signin-window](https://github.com/benjamin-di/signin-window), the library the login window is built on; up to 1000
-characters the window's keyboard has, which covers ASCII; the text is never logged or kept). On a phone, select
+Pasting works in the login window: Ctrl+V (Cmd+V on a Mac) types the clipboard's text into HKTVmall's page, so
+you can paste from a password manager. The noVNC add-on accepts up to 1000 characters supported by the
+window's keyboard, including ASCII. It never logs or stores the text. On a phone, select
 the field on the remote page, then tap **Keyboard** to type or **Paste** to insert copied text. **Done** dismisses
 the keyboard without submitting; use the page's own button to continue. **Zoom** enlarges the page, and dragging
 with one finger pans the view. Passkeys do not work in a remote window: log in
