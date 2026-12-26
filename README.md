@@ -4,25 +4,17 @@
 
 [繁體中文（香港）](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/README.zh-HK.md) · [Quick start](#quick-start) · [Privacy](#privacy) · [Self-hosting](#running-it-as-a-server)
 
-Compare grocery prices by weight or volume, find the pack you bought last time and build your
-[HKTVmall](https://www.hktvmall.com) basket with an AI assistant. **You check out and pay on HKTVmall.**
-This unofficial [MCP](https://modelcontextprotocol.io) server cannot place, pay for or change an order.
-
-**Search without signing in** from a Hong Kong internet connection. Ask in English or Traditional Chinese.
-一次搜尋多達 25 樣貨品，毋須登入即可格價。
-
-> Is the four-pack of oat milk worth it? Compare prices per 100 ml.
->
-> 幫我格吓價，燕麥奶每 100 毫升幾錢？一次買四盒抵幾多？
-
-<img src="https://raw.githubusercontent.com/benjamin-di/hktvmall-mcp-server/main/docs/oat-milk.png" width="470" alt="Illustrative oat milk comparison. Four one-litre cartons cost HK$60, saving HK$20 over four singles at HK$20 each.">
-
-*Example with invented products and prices. Clients with MCP Apps support can show cards. Other clients get text.*
+Compare HKTVmall grocery prices and build your basket with an AI assistant. **You check out and pay on
+[HKTVmall](https://www.hktvmall.com).** This unofficial [MCP](https://modelcontextprotocol.io) server cannot place, pay for or change orders.
 
 ## Quick start
 
-Install [uv](https://docs.astral.sh/uv/) on a computer with a **Hong Kong internet connection**.
-It can fetch Python 3.12 or later. Choose one client below. No browser or HKTVmall account is needed for search.
+**Search without signing in.** Install [uv](https://docs.astral.sh/uv/) on a computer with a **Hong Kong internet connection**.
+You can ask in English or Traditional Chinese. 毋須登入即可搜尋及格價。
+
+**[Install in Cursor](https://cursor.com/en/install-mcp?name=hktvmall&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJoa3R2bWFsbC1tY3AiXX0%3D)** · **[Install in VS Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522hktvmall%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522hktvmall-mcp%2522%255D%257D)**
+
+Review the command `uvx hktvmall-mcp` in your editor before accepting. The first run can download Python 3.12 or later.
 
 **Claude Code** — run in your project directory.
 
@@ -30,10 +22,18 @@ It can fetch Python 3.12 or later. Choose one client below. No browser or HKTVma
 claude mcp add hktvmall -- uvx hktvmall-mcp
 ```
 
-**Claude Desktop** — open Settings → Developer → Edit Config, then restart the app after saving.
+<details>
+<summary>Claude Desktop and manual setup for Cursor or VS Code</summary>
+
+**VS Code** — open the Command Palette, choose **MCP: Add Server** → **Command (stdio)**,
+enter `uvx hktvmall-mcp` and name the server `hktvmall`.
+
+**Claude Desktop** — open Settings → Developer → Edit Config. Restart the app after saving.
 
 **Cursor** — use `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` for one project.
-Both use the following JSON. If you already have an `mcpServers` section, add just the `hktvmall` entry.
+
+For Claude Desktop and Cursor, use the JSON below. If you already have an `mcpServers` section,
+add just the `hktvmall` entry.
 
 ```json
 {
@@ -46,12 +46,23 @@ Both use the following JSON. If you already have an `mcpServers` section, add ju
 }
 ```
 
-**Try it.** Ask “Search HKTVmall for oat milk and compare the price per 100 ml. Show me the packs and links.”
-Check that each result shows the pack size before comparing. If the matches look wrong, try the Chinese
-product name, such as 硬豆腐 for firm tofu. You can search for up to 25 items at once.
+</details>
 
-**ChatGPT and claude.ai** use a [remote HTTPS connector](#running-it-as-a-server).
-You need to host it yourself with authentication your client supports. The local commands above use stdio.
+**ChatGPT and claude.ai** need a [self-hosted HTTPS connector](#running-it-as-a-server) with compatible authentication.
+The local setup above uses stdio.
+
+### Try a search
+
+> Compare oat milk on HKTVmall by price per 100 ml. Show me the packs and links. Is the four-pack worth it?
+>
+> 幫我格吓價，燕麥奶每 100 毫升幾錢？一次買四盒抵幾多？
+
+<img src="https://raw.githubusercontent.com/benjamin-di/hktvmall-mcp-server/main/docs/oat-milk.png" width="470" alt="Illustrative oat milk comparison. Four one-litre cartons cost HK$60, saving HK$20 over four singles at HK$20 each.">
+
+*Illustrative prices and products. Four litres cost HK$60 in a pack or HK$80 as singles.
+Clients with MCP Apps support can show cards. Other clients get text.*
+
+Search for up to 25 items at once. If the results look off, try the Chinese product name, such as 硬豆腐 for firm tofu.
 
 The local examples use [`hktvmall-mcp` on PyPI](https://pypi.org/project/hktvmall-mcp/).
 Use `hktvmall-mcp==X.Y.Z` to pin a release or `uvx --from git+https://github.com/benjamin-di/hktvmall-mcp-server hktvmall-mcp`
@@ -68,11 +79,14 @@ uvx --from "hktvmall-mcp[login]" hktvmall-mcp login
 Sign in directly on HKTVmall's page. The window closes when the session is saved.
 [Check what is stored and shared](#privacy) before using account features.
 
-- “Which toilet paper did I buy last time? Show me the same pack and today's price.”
-- 「幫我睇吓購物車仲差幾多先免運費。」
-- “Set the quantity of that pack to two. Tell me how many actually made it into the basket.”
+**Example with invented quantities** — basket edits affect your real account.
 
-Basket edits are real. The server reads the basket back and reports quantity limits or rejected items.
+> **You** · Find the one-litre oat milk I usually buy. Set the basket to eight cartons.
+>
+> **Assistant** · I found your usual pack. You had two in the basket. I requested eight and checked again.
+> HKTVmall capped the quantity at **five cartons total**, so three were added.
+
+You can also ask how much more qualifies for free delivery in each eligible delivery group.
 You choose delivery and pay on HKTVmall.
 
 This project is independent of HKTVmall and Hong Kong Television Network Limited. It uses HKTVmall's website
@@ -176,7 +190,7 @@ token private. This example binds only to localhost and expects a strong random 
 docker run -d --name hktvmall-mcp -p 127.0.0.1:8000:8000 \
   -e MCP_BEARER_TOKEN \
   -v hktvmall-state:/state \
-  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.4
+  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.5
 ```
 
 or `MCP_BEARER_TOKEN=... uvx hktvmall-mcp serve --port 8000`.

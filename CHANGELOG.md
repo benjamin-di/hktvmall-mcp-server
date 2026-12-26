@@ -3,6 +3,18 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.22.5] - 2026-12-26
+
+### Changed
+
+- Open the Cursor or VS Code installer from either language guide, or use the manual configuration.
+- See how the basket reports a stock limit when fewer items are available than requested.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.22.4. Saved files are unchanged.
+
 ## [0.22.4] - 2026-12-26
 
 ### Changed

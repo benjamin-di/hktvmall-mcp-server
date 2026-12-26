@@ -2,19 +2,15 @@
 
 [English](https://github.com/benjamin-di/hktvmall-mcp-server#readme) · [私隱及資料儲存](#私隱及資料儲存) · [工具一覽（英文）](https://github.com/benjamin-di/hktvmall-mcp-server#tools)
 
-用 AI 助手一次過搜尋購物清單、比較每 100 毫升或每 100 克的價錢，亦可以找回上次買過的貨品，再加入 HKTVmall 購物車。**最後由你親自在 HKTVmall 確認訂單及付款。** 助手無法下單、付款或更改訂單。
-
-**毋須登入即可搜尋及格價。** 執行伺服器的電腦須使用香港網絡。中英文均可搜尋，每次最多 25 樣貨品。
-
-> 幫我格吓價，燕麥奶每 100 毫升幾錢？一次買四盒抵幾多？
-
-<img src="docs/oat-milk.png" width="470" alt="示例中每公升一盒售 20 港元，四盒裝售 60 港元，較逐盒買慳 20 港元。">
-
-例子中的貨品和價錢均屬虛構。四盒裝每 100 毫升售 1.50 港元，單盒裝則售 2 港元。支援 MCP Apps 的應用程式可以顯示產品卡，其他應用程式會以文字顯示資料。
+用 AI 助手比較 HKTVmall 貨品的單價，找回上次買過的貨品，加入購物車。**最後由你親自在 HKTVmall 結帳及付款。** 助手無法下單、付款或更改訂單。
 
 ## 快速開始
 
-在使用香港網絡的電腦安裝 [uv](https://docs.astral.sh/uv/)，它會按需要下載 Python 3.12 或更新版本。按你使用的應用程式選擇以下其中一種設定。
+**毋須登入即可搜尋及格價。** 請在使用香港網絡的電腦安裝 [uv](https://docs.astral.sh/uv/)。中英文均可搜尋。
+
+**[在 Cursor 安裝](https://cursor.com/en/install-mcp?name=hktvmall&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJoa3R2bWFsbC1tY3AiXX0%3D)** · **[在 VS Code 安裝](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522hktvmall%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522hktvmall-mcp%2522%255D%257D)**
+
+確認編輯器顯示的指令是 `uvx hktvmall-mcp` 才接受安裝。首次執行時，uv 會按需要下載 Python 3.12 或更新版本。
 
 **Claude Code** — 在專案目錄執行以下指令。
 
@@ -22,11 +18,16 @@
 claude mcp add hktvmall -- uvx hktvmall-mcp
 ```
 
+<details>
+<summary>Claude Desktop 及 Cursor、VS Code 手動設定</summary>
+
+**VS Code** — 在命令選擇區（Command Palette）選擇 **MCP: Add Server** → **Command (stdio)**，輸入 `uvx hktvmall-mcp`，將伺服器命名為 `hktvmall`。
+
 **Claude Desktop** — 到 Settings → Developer → Edit Config，儲存後重新啟動應用程式。
 
 **Cursor** — 在 `~/.cursor/mcp.json` 設定所有專案，或在 `.cursor/mcp.json` 只設定目前的專案。
 
-兩者均使用以下設定。如果已有 `mcpServers`，只需在當中加入 `hktvmall` 一項。
+Claude Desktop 和 Cursor 均使用以下設定。如果已有 `mcpServers`，只需在當中加入 `hktvmall` 一項。
 
 ```json
 {
@@ -39,9 +40,19 @@ claude mcp add hktvmall -- uvx hktvmall-mcp
 }
 ```
 
-**試一試** — 「幫我喺 HKTVmall 搵燕麥奶，比較每 100 毫升嘅價錢，列出包裝容量同產品連結。」如果英文搜尋結果不合適，可以改用中文，例如搜尋「硬豆腐」。
+</details>
 
-**ChatGPT 及 claude.ai** 需要自行架設支援用戶端驗證方式的 [HTTPS 伺服器（英文）](https://github.com/benjamin-di/hktvmall-mcp-server#running-it-as-a-server)。以上指令只適用於可在本機啟動伺服器的應用程式。
+**ChatGPT 及 claude.ai** 需要自行架設支援用戶端驗證方式的 [HTTPS 伺服器（英文）](https://github.com/benjamin-di/hktvmall-mcp-server#running-it-as-a-server)。以上本機設定使用 stdio。
+
+### 試試搜尋
+
+> 幫我喺 HKTVmall 搵燕麥奶，比較每 100 毫升嘅價錢，列出包裝容量同產品連結。一次買四盒抵幾多？
+
+<img src="docs/oat-milk.png" width="470" alt="示例中每公升一盒售 20 港元，四盒裝售 60 港元，較逐盒買慳 20 港元。">
+
+例子中的貨品和價錢均屬虛構。四盒裝每 100 毫升售 1.50 港元，單盒裝則售 2 港元。支援 MCP Apps 的應用程式可以顯示產品卡，其他應用程式會以文字顯示資料。
+
+每次最多可搜尋 25 樣貨品。如果英文搜尋結果不合適，可以改用中文，例如搜尋「硬豆腐」。
 
 ## 登入後使用購物車及查閱訂單
 
@@ -51,13 +62,15 @@ claude mcp add hktvmall -- uvx hktvmall-mcp
 uvx --from "hktvmall-mcp[login]" hktvmall-mcp login
 ```
 
-請親自在 HKTVmall 的網頁登入。儲存登入狀態後，視窗會自動關閉。之後可試試問助手：
+請親自在 HKTVmall 的網頁登入。儲存登入狀態後，視窗會自動關閉。
 
-- 「上次買嗰款廁紙而家幾錢？幫我搵返同一款、同一個包裝。」
-- 「幫我將嗰款廁紙改做兩包，再睇吓購物車入面實際有幾多包。」
-- 「仲差幾多錢先免運費？最快幾時送到？」
+**以下數量純屬示例。** 登入後，助手會更改你真正的購物車。
 
-助手會更改真正的購物車，然後重新讀取內容，告訴你有沒有貨品因限購而減量或未能加入。送貨時段由你在結帳時選擇。
+> **你** · 幫我搵返平時買開嘅一公升裝燕麥奶，將購物車入面嘅數量改做八盒。
+>
+> **助手** · 搵到你平時買開嗰款。購物車本身有兩盒，我試咗改做八盒，再查返購物車。HKTVmall 限購五盒，所以實際加咗三盒，而家**合共有五盒**。
+
+你亦可以問「仲差幾多先免運費？」助手會按適用的送貨組別分開計算。送貨時段由你在結帳時選擇。
 
 ## 私隱及資料儲存
 
