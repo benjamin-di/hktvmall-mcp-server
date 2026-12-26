@@ -1,56 +1,146 @@
-# hktvmall-mcp
+# HKTVmall MCP Server
 
-Read the [permissions model](docs/PERMISSIONS.md).
+<!-- mcp-name: io.github.benjamin-di/hktvmall-mcp-server -->
 
-An [MCP](https://modelcontextprotocol.io) server for [HKTVmall](https://www.hktvmall.com), Hong Kong's online mall
-and supermarket. It lets an AI assistant (Claude, ChatGPT, Cursor, ...) search HKTVmall for a whole shopping list,
-compare prices and unit prices, show product cards with photos, read your order history and set quantities in your
-real basket. **You pay yourself, on HKTVmall:** the server cannot place, pay for or change an order.
+[繁體中文（香港）](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/README.zh-HK.md) · [Quick start](#quick-start) · [Privacy](#privacy) · [Self-hosting](#running-it-as-a-server)
 
-> Unofficial. Not affiliated with or endorsed by HKTVmall or Hong Kong Television Network Limited. HKTVmall has no
-> public API; this server uses the same endpoints HKTVmall's own website uses, gently and only when you ask. Use it
-> with your own account for your own shopping; HKTVmall's terms and conditions apply to you.
+Compare grocery prices by weight or volume, find the pack you bought last time and build your
+[HKTVmall](https://www.hktvmall.com) basket with an AI assistant. **You check out and pay on HKTVmall.**
+This unofficial [MCP](https://modelcontextprotocol.io) server cannot place, pay for or change an order.
 
-**Requirements**
+**Search without signing in** from a Hong Kong internet connection. Ask in English or Traditional Chinese.
+一次搜尋多達 25 樣貨品，毋須登入即可格價。
 
-- A connection from **Hong Kong**: HKTVmall answers connections from elsewhere with errors.
-- An HKTVmall account for the basket and order history (search works without one).
-- [uv](https://docs.astral.sh/uv/) (it fetches Python 3.12 if needed), or Docker for a server.
-- Google Chrome for signing in (or Chromium, see [Signing in](#signing-in)).
+> Is the four-pack of oat milk worth it? Compare prices per 100 ml.
+>
+> 幫我格吓價，燕麥奶每 100 毫升幾錢？一次買四盒抵幾多？
+
+<img src="https://raw.githubusercontent.com/benjamin-di/hktvmall-mcp-server/main/docs/oat-milk.png" width="470" alt="Illustrative oat milk comparison. Four one-litre cartons cost HK$60, saving HK$20 over four singles at HK$20 each.">
+
+*Example with invented products and prices. Clients with MCP Apps support can show cards. Other clients get text.*
 
 ## Quick start
 
-1. **Sign in once.** A browser window opens on HKTVmall's own login page; log in as usual (HKTVmall's own checks
-   included). It closes once you are signed in, and the session is saved for the server.
+Install [uv](https://docs.astral.sh/uv/) on a computer with a **Hong Kong internet connection**.
+It can fetch Python 3.12 or later. Choose one client below. No browser or HKTVmall account is needed for search.
 
-   ```sh
-   uvx --from "hktvmall-mcp[login]" hktvmall-mcp login
-   ```
+**Claude Code** — run in your project directory.
 
-2. **Add the server to your client.** It runs over stdio, started by the client:
+```sh
+claude mcp add hktvmall -- uvx hktvmall-mcp
+```
 
-   - Claude Code: `claude mcp add hktvmall -- uvx hktvmall-mcp`
-   - Claude Desktop, Cursor and most other clients: add to the client's MCP configuration
+**Claude Desktop** — open Settings → Developer → Edit Config, then restart the app after saving.
 
-     ```json
-     {
-       "mcpServers": {
-         "hktvmall": {
-           "command": "uvx",
-           "args": ["hktvmall-mcp"]
-         }
-       }
-     }
-     ```
+**Cursor** — use `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` for one project.
+Both use the following JSON. If you already have an `mcpServers` section, add just the `hktvmall` entry.
 
-3. **Ask.** "Put milk, a dozen eggs and some bananas in my HKTVmall basket", "What did I order last month? Add the
-   same toilet paper again", "What do I usually buy that I'm due for?", "Find the cheapest olive oil per 100 ml".
+```json
+{
+  "mcpServers": {
+    "hktvmall": {
+      "command": "uvx",
+      "args": ["hktvmall-mcp"]
+    }
+  }
+}
+```
 
-These commands run the latest release from PyPI ([`hktvmall-mcp`](https://pypi.org/project/hktvmall-mcp/)); write
-`hktvmall-mcp==X.Y.Z` to stay on a release, or `--from git+https://github.com/benjamin-di/hktvmall-mcp-server` for the
-latest code.
+**Try it.** Ask “Search HKTVmall for oat milk and compare the price per 100 ml. Show me the packs and links.”
+Check that each result shows the pack size before comparing. If the matches look wrong, try the Chinese
+product name, such as 硬豆腐 for firm tofu. You can search for up to 25 items at once.
+
+**ChatGPT and claude.ai** use a [remote HTTPS connector](#running-it-as-a-server).
+You need to host it yourself with authentication your client supports. The local commands above use stdio.
+
+The local examples use [`hktvmall-mcp` on PyPI](https://pypi.org/project/hktvmall-mcp/).
+Use `hktvmall-mcp==X.Y.Z` to pin a release or `uvx --from git+https://github.com/benjamin-di/hktvmall-mcp-server hktvmall-mcp`
+to run the latest source.
+
+### Optional sign-in for your basket and order history
+
+On the same computer with Google Chrome installed, run the login command. [Chromium instructions](#signing-in) are below.
+
+```sh
+uvx --from "hktvmall-mcp[login]" hktvmall-mcp login
+```
+
+Sign in directly on HKTVmall's page. The window closes when the session is saved.
+[Check what is stored and shared](#privacy) before using account features.
+
+- “Which toilet paper did I buy last time? Show me the same pack and today's price.”
+- 「幫我睇吓購物車仲差幾多先免運費。」
+- “Set the quantity of that pack to two. Tell me how many actually made it into the basket.”
+
+Basket edits are real. The server reads the basket back and reports quantity limits or rejected items.
+You choose delivery and pay on HKTVmall.
+
+This project is independent of HKTVmall and Hong Kong Television Network Limited. It uses HKTVmall's website
+endpoints. Use it for personal shopping with your own account and follow HKTVmall's terms.
+
+## Safety
+
+Enforced in code and pinned by `tests/test_safety.py`:
+
+- **No money moves.** No endpoint for placing, paying for, changing or cancelling an order, and none for vouchers,
+  credit, addresses, profiles, wish lists or delivery-slot changes, exists in the code. You check out on HKTVmall.
+- **Shopping requests.** The shopping tools use approved paths on `www.hktvmall.com`, its search service and its
+  public review service. Redirects that leave those hosts are refused. The product cards load photos from HKTVmall's
+  image servers.
+- **The truth is the basket.** HKTVmall's replies to basket changes are not always true (an item silently dropped,
+  a quantity silently capped), so every change is read back and reported as HKTVmall then shows it.
+- **Gentle.** One request at a time, at most about three a second, a daily request budget, and a pause of 5 minutes
+  (30 when it repeats) whenever HKTVmall pushes back.
+- **Your account only.** Each call acts for the caller's own HKTVmall connection, or the one a household member
+  chose to share with them, never one named in a tool argument. Product names, descriptions and reviews are treated
+  as data, not instructions.
+
+## Privacy
+
+The server sends shopping requests to HKTVmall over HTTPS. Your AI client receives tool results, which can
+include basket contents and purchase history. Check how your client and model provider handle that data.
+While the server runs, it refreshes idle signed-in sessions and reads the basket every six hours by default
+(`HKTVMALL_KEEPALIVE_SECONDS`). Guest search does not need this background check.
+
+The server stores local state on the computer running it (`~/.local/state/hktvmall-mcp` on Linux,
+`~/Library/Application Support/hktvmall-mcp` on macOS, `%LOCALAPPDATA%\hktvmall-mcp` on Windows, `/state` in the
+container; `HKTVMALL_STATE_DIR` overrides it):
+
+| File | What it holds |
+|---|---|
+| `session.json` | Your HKTVmall sign-in (cookies) and the browser identity it was made with. **Treat it like a password.** |
+| `browser/` | The sign-in window's browser profile, so HKTVmall recognises the browser next time. |
+| `state.json`, `shared.json` | Today's request budget, any pause, unresolved errors and health-check results. |
+| `orders.json` | The item lines of completed orders already read (id, title, quantity, line total), a digest of the account they belong to, so the history loads quickly and search can mark what that account bought before. |
+| `people/<person>/` | On a server that hosts several people: each person's connection record (owner, whom they share with, disconnect state), encrypted session (`session.bin`), budget and order cache. |
+
+Logs (stderr) never contain cookies, search terms or HKTVmall's error text;
+a basket change HKTVmall did not apply as asked is logged with its product id and quantities, for diagnosis. The
+server never reads your address or payment details (the delivery-slot lookup reads only the delivery zone of your
+first address).
+
+Run `uvx hktvmall-mcp logout` to delete the local session and browser profile. The order cache remains.
+See [permissions and sharing](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/docs/PERMISSIONS.md)
+before giving anyone else access.
+
+## Signing in
+
+`hktvmall-mcp login` opens HKTVmall's login page in your installed Google Chrome, using a separate profile in the
+state folder. You do every step yourself; nothing is clicked or typed for you. When HKTVmall's own home page says you
+are signed in, the session is saved and the window closes. A running server picks up the new session with its next
+call.
+
+- No Chrome? Run `uvx --from "hktvmall-mcp[login]" patchright install chromium`, then
+  `uvx --from "hktvmall-mcp[login]" hktvmall-mcp login --browser chromium`.
+- HKTVmall decides how long a session lasts. When it ends, tools return `session_expired`: sign in again.
+- `hktvmall-mcp status` shows whether the saved session is signed in, without asking HKTVmall anything.
 
 ## Tools
+
+Search, compare prices and read reviews as a guest. Sign in for delivery slots, your basket and order history.
+
+<details>
+<summary>All 11 tools, arguments and result fields</summary>
 
 | Tool | What it does |
 |---|---|
@@ -74,80 +164,37 @@ change's outcome.
 On hosted people-mode servers, `hktv_get_cart` also returns `connection` (`owner`, `shared`) and `account_context`.
 The latter must accompany basket updates; account choice remains a human action on My connections.
 
-## Safety
-
-Enforced in code and pinned by `tests/test_safety.py`:
-
-- **No money moves.** No endpoint for placing, paying for, changing or cancelling an order, and none for vouchers,
-  credit, addresses, profiles, wish lists or delivery-slot changes, exists in the code. You check out on HKTVmall.
-- **Only HKTVmall.** Requests go only to `www.hktvmall.com`, its search service and its public review service, to an
-  allowlist of paths; redirects that leave those hosts are refused. The product cards load photos from HKTVmall's
-  image servers only and connect nowhere.
-- **The truth is the basket.** HKTVmall's replies to basket changes are not always true (an item silently dropped,
-  a quantity silently capped), so every change is read back and reported as HKTVmall then shows it.
-- **Gentle.** One request at a time, at most about three a second, a daily request budget, and a pause of 5 minutes
-  (30 when it repeats) whenever HKTVmall pushes back.
-- **Your account only.** Each call acts for the caller's own HKTVmall connection, or the one a household member
-  chose to share with them, never one named in a tool argument. Product names, descriptions and reviews are treated
-  as data, not instructions.
-
-## Privacy
-
-Everything stays on the computer that runs the server, in its state folder (`~/.local/state/hktvmall-mcp` on Linux,
-`~/Library/Application Support/hktvmall-mcp` on macOS, `%LOCALAPPDATA%\hktvmall-mcp` on Windows, `/state` in the
-container; `HKTVMALL_STATE_DIR` overrides it):
-
-| File | What it holds |
-|---|---|
-| `session.json` | Your HKTVmall sign-in (cookies) and the browser identity it was made with. **Treat it like a password.** |
-| `browser/` | The sign-in window's browser profile, so HKTVmall recognises the browser next time. |
-| `state.json`, `shared.json` | Today's request budget, any pause, unresolved errors and health-check results. |
-| `orders.json` | The item lines of completed orders already read (id, title, quantity, line total), a digest of the account they belong to, so the history loads quickly and search can mark what that account bought before. |
-| `people/<person>/` | On a server that hosts several people: each person's connection record (owner, whom they share with, disconnect state), encrypted session (`session.bin`), budget and order cache. |
-
-Nothing is sent anywhere except HKTVmall. Logs (stderr) never contain cookies, search terms or HKTVmall's error text;
-a basket change HKTVmall did not apply as asked is logged with its product id and quantities, for diagnosis. The
-server never reads your address or payment details (the delivery-slot lookup reads only the delivery zone of your
-first address).
-`hktvmall-mcp logout` deletes the session and the browser profile.
-
-## Signing in
-
-`hktvmall-mcp login` opens HKTVmall's login page in your installed Google Chrome, using a separate profile in the
-state folder. You do every step yourself; nothing is clicked or typed for you. When HKTVmall's own home page says you
-are signed in, the session is saved and the window closes. A running server picks up the new session with its next
-call.
-
-- No Chrome? Run `patchright install chromium`, then `hktvmall-mcp login --browser chromium`, both the same way as
-  in the [Quick start](#quick-start) (`uvx --from "hktvmall-mcp[login]" ...`).
-- HKTVmall decides how long a session lasts. When it ends, tools return `session_expired`: sign in again.
-- `hktvmall-mcp status` shows whether the saved session is signed in, without asking HKTVmall anything.
+</details>
 
 ## Running it as a server
 
-For remote clients (claude.ai, ChatGPT and the Claude and ChatGPT apps reach connectors over HTTPS) or a shared
-home server, run it over streamable HTTP. It refuses to start without a bearer token:
+For remote clients or a shared home server, use Streamable HTTP. The backend requires a bearer token even
+for guest searches. Clients that require OAuth need an authenticating gateway in front of it. Keep that
+token private. This example binds only to localhost and expects a strong random token in your environment.
 
 ```sh
 docker run -d --name hktvmall-mcp -p 127.0.0.1:8000:8000 \
-  -e MCP_BEARER_TOKEN="$(openssl rand -hex 32)" \
+  -e MCP_BEARER_TOKEN \
   -v hktvmall-state:/state \
-  ghcr.io/benjamin-di/hktvmall-mcp-server:latest
+  ghcr.io/benjamin-di/hktvmall-mcp-server:0.22.4
 ```
 
 or `MCP_BEARER_TOKEN=... uvx hktvmall-mcp serve --port 8000`.
-The MCP endpoint is `/mcp`;
+The MCP endpoint is `/mcp`.
 `/health` is open for health checks (the image's `HEALTHCHECK` runs `hktvmall-mcp health`). Put it behind your own
 HTTPS reverse proxy to reach it from outside. In a private single-account setup, the bearer
 (`Authorization: Bearer <token>`) grants that account's complete backend access. For hosted/shared use, keep it
 server-only in an authenticating gateway; clients authenticate to the gateway separately as described below.
 
-The server still needs a signed-in session in its state folder. Sign in with `hktvmall-mcp login` on a computer with
+Basket and history tools need a signed-in session in the server’s state folder. Sign in with `hktvmall-mcp login` on a computer with
 a screen in the same network and copy that computer's `session.json` into the server's state folder (the volume
 above); the server adopts it on its next call. HKTVmall decides how long a session lasts; if it ends sooner on the
 server, sign in again the same way.
 
 ### Hosting several people
+
+<details>
+<summary>Gateway setup, sign-in, household sharing and upgrades</summary>
 
 Behind an authenticating gateway, the server hosts several people. The gateway admits MCP clients, supplies the
 server-only bearer and sets the header named by `HKTVMALL_TRUSTED_ACCOUNT_HEADER` to the caller's verified,
@@ -226,7 +273,7 @@ and `hktvmall-mcp admin disconnect PERSON` uses the same disconnect path.
 
 Hosted upgrades migrate existing people controls to version 2 while preserving routing and existing history grants.
 Stop traffic while updating all readers and writers. Older images refuse the new controls and cannot be used as
-rollback targets after migration; see [upgrade and recovery](docs/PERMISSIONS.md#upgrading-hosted-controls).
+rollback targets after migration; see [upgrade and recovery](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/docs/PERMISSIONS.md#upgrading-hosted-controls).
 Refresh cached MCP tool definitions so basket updates can supply `account_context`.
 The optional deep health check (`hktv_status(check=true)`) includes an order-history probe, so shared connections
 need history permission for it; ordinary status reads remain available with shopping access.
@@ -252,6 +299,8 @@ Run the login browser on a private network next to the server, never published t
 8080, refuses to start without `HKTVMALL_LOGIN_TOKEN` (at least 32 characters, the same value the server gets) and
 holds at most `HKTVMALL_LOGIN_SLOTS` (2) logins at a time, each ended after `HKTVMALL_LOGIN_MINUTES` (15)
 unfinished. The server's `HKTVMALL_LOGIN_URL` names it by host and port, such as `http://hktvmall-mcp-login:8080`.
+
+</details>
 
 ### Session snapshot (for operators)
 
@@ -323,7 +372,7 @@ messages and writes diagnostics to stderr.
 
 ## How it works
 
-HKTVmall has no public API, so the server speaks to the endpoints its website uses, over plain HTTP, with the
+HKTVmall has no public API, so the server speaks to the endpoints its website uses, over HTTPS, with the
 cookies of a browser session you signed in to. [docs/hktvmall-site.md](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/docs/hktvmall-site.md) records what is known
 about those endpoints and their quirks; [docs/DESIGN.md](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/docs/DESIGN.md) explains the decisions. When HKTVmall
 changes its site, calls fail with `schema_changed` until the server is updated.
@@ -332,9 +381,9 @@ changes its site, calls fail with `schema_changed` until the server is updated.
 
 See [CONTRIBUTING.md](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/CONTRIBUTING.md). Tests never contact HKTVmall.
 
+Optional operator-owned account upkeep for a single-account server is documented in
+[Account maintenance](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/docs/MAINTENANCE.md).
+
 ## License
 
 [MIT](https://github.com/benjamin-di/hktvmall-mcp-server/blob/main/LICENSE).
-
-Optional operator-owned account upkeep for a single-account server is documented in
-[Account maintenance](docs/MAINTENANCE.md).

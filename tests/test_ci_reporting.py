@@ -350,3 +350,13 @@ def test_paste_build_scopes_buildx_config_to_build_step_only(tmp_path, monkeypat
     assert seen[0][1].get("BUILDX_CONFIG") == "/tmp/synthetic-buildx"
     assert "BUILDX_CONFIG" not in seen[1][1]
     assert seen[0][1]["HOME"].endswith("/home") and seen[0][1]["HOME"].startswith(seen[0][1]["TMPDIR"])
+
+
+def test_gate_propagates_each_parallel_failure():
+    gate = HELPER.with_name("test.sh").read_text()
+    join = gate[gate.index("status=0\nfor pid") : gate.index('if [ "${PYTEST_DISABLE_PLUGIN_AUTOLOAD')]
+    jobs = ["p_ruff", "p_fmt", "p_rt", "p_login", "p_pr"]
+    for failed in [None, *jobs]:
+        start = "\n".join(f"(exit {37 if job == failed else 0}) & {job}=$!" for job in jobs)
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", f"{start}\n{join}\nexit 0"], check=False)
+        assert result.returncode == (37 if failed else 0)

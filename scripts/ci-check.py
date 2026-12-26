@@ -19,7 +19,7 @@ from pathlib import Path
 
 LOG_BYTES = 64 * 1024
 ROOT = Path(__file__).resolve().parents[1]
-UV_RUN = ["uv", "run", "--frozen", "--no-sync"]
+UV_RUN = ["uv", "run", "--locked"]
 GATES = ("offline", "paste")
 BUILDX_BUILDER = "fleet-cache"
 
@@ -242,6 +242,8 @@ def run_gate(gate, pending):
         if gate == "paste":
             (scratch / "home").mkdir(mode=0o700)
             environment["HOME"] = str(scratch / "home")
+            # Isolate paste's venv from offline's .venv so both gates can run in parallel.
+            environment["UV_PROJECT_ENVIRONMENT"] = str(scratch / "venv")
             for name in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"):
                 environment.pop(name, None)
             environment["XDG_CONFIG_HOME"] = str(scratch / "config")

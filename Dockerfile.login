@@ -12,8 +12,9 @@ RUN python /tmp/runtime-installer.py && rm /tmp/runtime-installer.py
 
 ENV HKTVMALL_LOGIN_NOVNC=/opt/novnc
 
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client \
- && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends openssh-client
 
 # Locked Patchright and its Chromium binary first, so signin-window and other
 # Python login dependency updates reuse the cached browser layer.

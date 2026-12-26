@@ -1,6 +1,6 @@
 [project]
 name = "hktvmall-mcp"
-version = "0.22.3"
+version = "0.22.4"
 description = "MCP server for HKTVmall (Hong Kong): search, product cards, order history and basket edits read back from HKTVmall; never pays"
 readme = "README.md"
 license = "MIT"
@@ -50,7 +50,11 @@ Issues = "https://github.com/benjamin-di/hktvmall-mcp-server/issues"
 login = ["patchright==1.61.2"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.14"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3.6",
+    "ruff>=0.14",
+]
 
 [tool.uv]
 # Security floors for FastMCP's dependencies.

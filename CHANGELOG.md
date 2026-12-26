@@ -3,6 +3,18 @@
 All notable changes are recorded here. This project follows
 Semantic Versioning.
 
+## [0.22.4] - 2026-12-26
+
+### Changed
+
+- Try a first search without an HKTVmall account using the English or Traditional Chinese quick start.
+- See how to compare pack sizes, what the assistant can change and how saved sessions are refreshed.
+
+### Upgrade
+
+- Action required: None.
+- Rollback: compatible with 0.22.3. Saved files are unchanged.
+
 ## [0.22.3] - 2026-12-23
 
 ### Changed

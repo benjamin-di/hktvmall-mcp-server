@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.benjamin-di/hktvmall-mcp-server",
+  "title": "HKTVmall MCP Server",
+  "description": "Compare Hong Kong grocery prices, search HKTVmall and edit your basket. You check out yourself.",
+  "version": "0.22.4",
+  "repository": {
+    "url": "https://github.com/benjamin-di/hktvmall-mcp-server",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "hktvmall-mcp",
+      "version": "0.22.4",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
